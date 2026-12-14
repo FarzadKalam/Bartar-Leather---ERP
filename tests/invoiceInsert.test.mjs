@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import ts from 'typescript';
+import {readFile} from 'node:fs/promises';
+const js=ts.transpileModule(await readFile(new URL('../utils/invoiceInsert.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.ES2022}}).outputText;
+const {insertInvoiceOnce}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+let saved, writes=0;
+const client={from:()=>({insert:payload=>({select:()=>({single:async()=>{if(saved)return {error:{code:'23505'}};writes++;saved=structuredClone(payload);return {data:saved};}})}),select:()=>({eq:()=>({single:async()=>({data:saved})})})})};
+const payload={id:'stable-request',invoiceItems:[{product_id:'p',quantity:2}],status:'final'};
+assert.deepEqual((await insertInvoiceOnce(client,'invoices',payload)).data,payload);
+assert.deepEqual((await insertInvoiceOnce(client,'invoices',{...payload,invoiceItems:[{quantity:2,product_id:'p'}]})).data,payload);
+assert.equal(writes,1);
+await assert.rejects(insertInvoiceOnce(client,'invoices',{...payload,status:'cancelled'}));
+await assert.rejects(insertInvoiceOnce(client,'invoices',{status:'final'}));
+console.log('PASS desktop invoice retry reuses record; changed retry rejected');

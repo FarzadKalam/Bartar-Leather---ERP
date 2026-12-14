@@ -164,7 +164,7 @@ export const buildGroupStartMaterials = ({
   return Array.from(grouped.values()).map((group, index) => ({
     ...group,
     rowIndex: index,
-    deliveryType: inferGroupDefaultDeliveryType(group.pieces),
+    deliveryType: group.categoryLabel === 'چرم' ? 'bulk' : inferGroupDefaultDeliveryType(group.pieces),
   }));
 };
 

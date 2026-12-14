@@ -1,4 +1,6 @@
 import HandoverAmountSummary from './HandoverAmountSummary';
+import QrScanPopover from '../QrScanPopover';
+import {resolveQrOption} from '../../utils/qrSelection';
 import { getHandoverCurrentQuantity } from '../../utils/productionHandoverSummary';
 import './deliveryModal.css';
 import ResizableTable from '../ResizableTable';
@@ -119,6 +121,7 @@ export type StageHandoverBundleOption = {
 interface TaskHandoverModalProps {
   open: boolean;
   loading: boolean;
+  error?: string;
   locked?: boolean;
   legacy?: boolean;
   taskName: string;
@@ -247,6 +250,7 @@ const TaskHandoverModal: React.FC<TaskHandoverModalProps> = ({
   open,
   loading,
   locked = false,
+  error = '',
   taskName,
   sourceStageName,
   nextStageName = null,
@@ -441,6 +445,7 @@ const TaskHandoverModal: React.FC<TaskHandoverModalProps> = ({
       ]}
     >
       <div className="production-delivery-content space-y-4" dir="rtl">
+        {error && <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-red-800">ثبت انجام نشد: {error}</div>}
         <div className="rounded-lg bg-amber-50 p-3 text-sm">{legacy
           ? 'سابقهٔ ثبت‌شده: موجودی این فرم قبلاً منتقل شده است. تأیید فقط امضای مسئول را ثبت می‌کند؛ اصلاح مقدار به بررسی مغایرت نیاز دارد.'
           : 'ذخیرهٔ این فرم موجودی را تغییر نمی‌دهد. سپس در بخش «ارسال و دریافت مواد»، تحویل‌دهنده ارسال و تحویل‌گیرنده مقدار واقعی را جداگانه تأیید می‌کنند.'}</div>
@@ -603,7 +608,7 @@ const TaskHandoverModal: React.FC<TaskHandoverModalProps> = ({
                       ) : null}
                     </div>
                     <DeliveryProgressBar
-                      delivered={totalDeliveredWithHistory}
+                      delivered={currentDeliveredQty}
                       required={requiredOrderQty}
                       className="max-w-md text-white/90"
                     />
@@ -954,7 +959,7 @@ const TaskHandoverModal: React.FC<TaskHandoverModalProps> = ({
                                 return <span className="block rounded-md border border-gray-300 bg-gray-100 px-2 py-1.5 text-sm font-semibold text-gray-800">{sourceLabel}</span>;
                               }
                               return (
-                                <Select
+                                <div><QrScanPopover label="اسکن QR بسته برداشت" onScan={scan=>onDeliveryRowFieldChange(groupIndex,String(record.key),'sourceBundleId',resolveQrOption(scan,'product_bundles',bundleOptions))}/><Select
                                   value={value || undefined}
                                   placeholder="انتخاب بسته"
                                   options={value && !bundleOptions.some((option) => String(option.value) === String(value))
@@ -966,7 +971,7 @@ const TaskHandoverModal: React.FC<TaskHandoverModalProps> = ({
                                   getPopupContainer={() => document.body}
                                   onChange={(bundleId) => onDeliveryRowFieldChange(groupIndex, String(record.key), 'sourceBundleId', bundleId || null)}
                                   disabled={locked}
-                                />
+                                /></div>
                               );
                             },
                           },
@@ -1383,7 +1388,7 @@ const TaskHandoverModal: React.FC<TaskHandoverModalProps> = ({
           <div className="text-xs text-gray-700">
             تحویل‌گیرنده: <span className="font-medium">{receiverName || '-'}</span>
           </div>
-          <HandoverAmountSummary groups={groups} giverConfirmed={giverConfirmation.confirmed} receiverConfirmed={receiverConfirmation.confirmed} />
+          <HandoverAmountSummary groups={groups} draft={!legacy} giverConfirmed={giverConfirmation.confirmed} receiverConfirmed={receiverConfirmation.confirmed} />
           {legacy && <div className="flex flex-col md:flex-row gap-2">
             {giverConfirmation.confirmed ? (
               <div className="text-xs rounded border border-green-200 bg-green-50 text-green-700 px-3 py-2">

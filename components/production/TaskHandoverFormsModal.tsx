@@ -1,3 +1,4 @@
+import { handoverFormState } from '../../utils/productionHandoverState';
 import './deliveryModal.css';
 import ResizableTable from '../ResizableTable';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -42,6 +43,8 @@ export type StageHandoverSummaryRow = {
 };
 
 export type StageHandoverFormListRow = {
+  persisted?: boolean;
+  receiptId?: string;
   id: string;
   ownerTaskId: string;
   direction: 'incoming' | 'outgoing';
@@ -54,6 +57,7 @@ export type StageHandoverFormListRow = {
   updatedAt?: string | null;
   giverConfirmed?: boolean;
   receiverConfirmed?: boolean;
+  totalsByUnit?: { unit: string; quantity: number }[];
   totalsByProduct?: Record<string, number>;
   totalsSubByProduct?: Record<string, number>;
   deliveryTypes?: DeliveryType[];
@@ -96,6 +100,8 @@ interface TaskHandoverFormsModalProps {
   onOpenForm: (formId: string, ownerTaskId: string) => void;
   onClose: () => void;
   stageActivityPanel?: React.ReactNode;
+  receiptPanel?: React.ReactNode;
+  onOpenReceipt?: (id: string) => void;
   activityDetailsHref?: string | null;
 }
 
@@ -149,12 +155,14 @@ const TaskHandoverFormsModal: React.FC<TaskHandoverFormsModalProps> = ({
   onOpenForm,
   onClose,
   stageActivityPanel,
+  receiptPanel,
+  onOpenReceipt,
   activityDetailsHref = null,
 }) => {
   const summaryTabs = useMemo<SummaryTab[]>(() => {
     const grouped = new Map<string, SummaryTab>();
 
-    (forms || []).forEach((form) => {
+    (forms || []).filter(form => handoverFormState(form).received).forEach((form) => {
       const isIncoming = form.direction === 'incoming';
       const stageLabel = isIncoming
         ? String(form.giverStage || 'مرحله قبلی')
@@ -665,6 +673,7 @@ const TaskHandoverFormsModal: React.FC<TaskHandoverFormsModalProps> = ({
           </> : null}
         </div>
 
+        {receiptPanel}
         <div className="rounded-xl border border-gray-200">
           <div className="px-3 py-2 border-b border-gray-200 flex items-center justify-between">
             <div className="font-semibold text-sm">لیست فرم‌های تحویل کالا</div>
@@ -695,10 +704,15 @@ const TaskHandoverFormsModal: React.FC<TaskHandoverFormsModalProps> = ({
                   event.preventDefault();
                   event.stopPropagation();
                   onSelectForm(record.id);
-                  onOpenForm(record.id, record.ownerTaskId);
+                  if (record.receiptId) { if(onOpenReceipt) onOpenReceipt(record.receiptId); else window.dispatchEvent(new CustomEvent("open-production-receipt", { detail: record.receiptId })); }
+                  else onOpenForm(record.id, record.ownerTaskId);
                 },
               })}
               columns={[
+                {
+                  title: 'عملیات', key: 'action', width: 210, fixed: 'right' as const,
+                  render: (_: any, record: StageHandoverFormListRow) => <Button onClick={event => { event.stopPropagation(); if(record.receiptId) { if(onOpenReceipt) onOpenReceipt(record.receiptId); else window.dispatchEvent(new CustomEvent('open-production-receipt',{detail:record.receiptId})); } else onOpenForm(record.id,record.ownerTaskId); }}>{record.receiptId ? 'وضعیت ارسال / دریافت' : record.persisted ? 'مشاهده / امضای سابقه' : 'ویرایش و ثبت پیش‌نویس'}</Button>,
+                },
                 {
                   title: 'نوع',
                   dataIndex: 'direction',
@@ -744,6 +758,7 @@ const TaskHandoverFormsModal: React.FC<TaskHandoverFormsModalProps> = ({
                   key: 'totalDelivered',
                   width: 170,
                   render: (_: any, record: StageHandoverFormListRow) => {
+                    if (record.totalsByUnit) return <span className="font-semibold text-[#17372a]">{record.totalsByUnit.map(row => `${toQty(row.quantity)} ${row.unit}`).join(' + ') || '—'}</span>;
                     const entries = Object.entries(record.totalsByProduct || {});
                     if (entries.length === 0) return <span className="text-gray-400">-</span>;
                     const byUnit: Record<string, number> = {};
@@ -797,14 +812,14 @@ const TaskHandoverFormsModal: React.FC<TaskHandoverFormsModalProps> = ({
                   key: 'giverConfirmed',
                   width: 130,
                   render: (_: any, record: StageHandoverFormListRow) =>
-                    record.giverConfirmed ? <Tag color="green">تایید شده</Tag> : <Tag color="orange">در انتظار</Tag>,
+                    record.giverConfirmed ? <Tag color="green">تایید شده</Tag> : <Tag color="orange">{record.persisted ? "در انتظار امضای سابقه" : "پیش‌نویس؛ ارسال نشده"}</Tag>,
                 },
                 {
                   title: 'تحویل‌گیرنده',
                   key: 'receiverConfirmed',
                   width: 130,
                   render: (_: any, record: StageHandoverFormListRow) =>
-                    record.receiverConfirmed ? <Tag color="green">تایید شده</Tag> : <Tag color="orange">در انتظار</Tag>,
+                    record.receiverConfirmed ? <Tag color="green">تایید شده</Tag> : <Tag color="orange">{record.persisted ? "در انتظار امضای سابقه" : "پیش‌نویس؛ ارسال نشده"}</Tag>,
                 },
                 {
                   title: 'آخرین بروزرسانی',

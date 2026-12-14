@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import ts from 'typescript';
+import {readFile} from 'node:fs/promises';
+const source=await readFile(new URL('../utils/qrSelection.ts',import.meta.url),'utf8');
+const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ES2022}}).outputText;
+const {resolveQrOption}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+const options=[{value:'one',label:'BND-01 (انبار)'},{value:'two',label:'BND-02',sourceDisabled:true}];
+assert.equal(resolveQrOption({raw:'BND-01'},'product_bundles',options),'one');
+assert.equal(resolveQrOption({raw:'url',recordId:'one',moduleId:'product_bundles'},'product_bundles',options),'one');
+assert.throws(()=>resolveQrOption({raw:'BND-02'},'product_bundles',options));
+assert.throws(()=>resolveQrOption({raw:'missing'},'product_bundles',options));
+assert.throws(()=>resolveQrOption({raw:'url',recordId:'one',moduleId:'products'},'product_bundles',options));
+assert.throws(()=>resolveQrOption({raw:'BND-01'},'product_bundles',[...options,{value:'other',label:'BND-01'}]));
+console.log('PASS QR authorized options, bundle code, wrong module, unavailable stock, unknown and ambiguous codes');

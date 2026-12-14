@@ -259,6 +259,12 @@ const Layout: React.FC<LayoutProps> = ({ children, isDarkMode }) => {
   const userMenu = {
     items: [
       {
+        key: 'worker-portal',
+        label: 'همراه من (نمای ساده)',
+        icon: <CheckSquareOutlined />,
+        onClick: () => navigate('/work'),
+      },
+      {
         key: 'profile',
         label: 'پروفایل کاربری',
         icon: <UserOutlined />,

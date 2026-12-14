@@ -1,8 +1,8 @@
 import { getHandoverPersonAmounts } from '../../utils/productionHandoverSummary';
 import { toPersianNumber } from '../../utils/persianNumberFormatter';
 
-export default function HandoverAmountSummary({ groups, giverConfirmed, receiverConfirmed }: {
-  groups: any[]; giverConfirmed: boolean; receiverConfirmed: boolean;
+export default function HandoverAmountSummary({ groups, giverConfirmed, receiverConfirmed, draft = false }: {
+  groups: any[]; giverConfirmed: boolean; receiverConfirmed: boolean; draft?: boolean;
 }) {
   const amounts = getHandoverPersonAmounts(groups);
   const format = (quantity: number, unit: string) =>
@@ -15,8 +15,8 @@ export default function HandoverAmountSummary({ groups, giverConfirmed, receiver
       </tr></thead>
       <tbody>{amounts.map(row => <tr key={row.key} className="border-t border-gray-100">
         <td className="p-2">{row.label}</td><td className="p-2">{format(row.quantity, row.unit)}</td>
-        <td className="p-2">{giverConfirmed ? format(row.quantity, row.unit) : 'در انتظار تأیید تحویل‌دهنده'}</td>
-        <td className="p-2">{receiverConfirmed ? format(row.quantity, row.unit) : 'در انتظار تأیید تحویل‌گیرنده'}</td>
+        <td className="p-2">{draft ? 'پیش‌نویس؛ هنوز ارسال نشده' : giverConfirmed ? format(row.quantity, row.unit) : 'در انتظار تأیید تحویل‌دهنده'}</td>
+        <td className="p-2">{draft ? 'هنوز دریافتی ثبت نشده' : receiverConfirmed ? format(row.quantity, row.unit) : 'در انتظار تأیید تحویل‌گیرنده'}</td>
       </tr>)}</tbody>
     </table>
   </div>;

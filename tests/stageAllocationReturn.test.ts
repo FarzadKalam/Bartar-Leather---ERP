@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {planProductionReturn} from '../utils/productionReturn';
+const receipt={product_id:'thread',from_shelf_id:'warehouse',to_shelf_id:'pack',source_bundle_id:'source',target_bundle_id:'old',delivered_qty:12,stage_task_id:'task',destination_task_id:'task'};
+const allocation={product_id:'thread',from_shelf_id:'pack',to_shelf_id:null,source_bundle_id:'old',target_bundle_id:'new',delivered_qty:2,allocation_phase:'out'};
+assert.equal(planProductionReturn([],[receipt,allocation])[0].quantity,10,'old order must not return its allocated surplus');
+const inbound={...allocation,from_shelf_id:'warehouse',to_shelf_id:'pack',origin_shelf_id:'warehouse',origin_bundle_id:'source',allocation_phase:'in'};
+assert.deepEqual(planProductionReturn([],[inbound]),[{product_id:'thread',from_shelf_id:'pack',to_shelf_id:'warehouse',bundle_id:'new',target_bundle_id:'source',quantity:2}]);
+const consume={...inbound,from_shelf_id:'pack',to_shelf_id:null,source_bundle_id:'new',target_bundle_id:'new',delivered_qty:1,allocation_phase:undefined,conversion_phase:'consume'};
+assert.equal(planProductionReturn([],[inbound,consume])[0].quantity,1,'consumed material is not restored');
+assert.throws(()=>planProductionReturn([],[receipt,{...allocation,delivered_qty:13}]),/سابقه/);
+console.log('PASS allocation return: original and destination order keep exact stock and origin.');

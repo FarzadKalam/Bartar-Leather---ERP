@@ -1,0 +1,10 @@
+import * as assert from 'node:assert/strict';
+import {stageHandoverRoutes} from '../utils/stageHandoverRoutes';
+const stages:any[]=[{id:'cut',name:'برش',materialRoutes:[{id:'ol',from:'cut',to:'laser'}]},{id:'laser',name:'لیزر',materialRoutes:[{id:'ch',from:'laser',to:'skive'},{id:'lining',from:'laser',to:'pack'}]},{id:'skive',name:'لویس',materialRoutes:[{id:'ch-l',from:'skive',to:'pack'}]},{id:'pack',name:'بسته‌بندی',materialRoutes:[{id:'pack-out',from:'pack',to:'finished-shelf'}]}];
+const tasks=stages.map(s=>({id:s.id,name:s.name}));
+const laser=stageHandoverRoutes(stages,tasks[1],tasks);
+assert.equal(laser.incoming.length,1);assert.deepEqual(laser.outgoing.map(x=>x.destination.id),['skive','pack']);
+assert.equal(stageHandoverRoutes(stages,tasks[2],tasks).outgoing.length,1);
+assert.equal(stageHandoverRoutes(stages,tasks[3],tasks).final.length,1);
+assert.equal(stageHandoverRoutes(stages,tasks[1],[...tasks,tasks[2]]).outgoing[0].destination,null);
+console.log('PASS stage route directions, independent destinations, final output and ambiguous task guard.');

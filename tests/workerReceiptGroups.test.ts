@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {groupWorkerReceipts,receiptKitSummary} from '../utils/workerReceiptGroups';
+import type {ProductionReceipt} from '../utils/productionReceiptModel';
+const recipe=[{key:'ch1',name:'CH1',perItem:2,unit:'عدد'},{key:'ch2',name:'CH2',perItem:12,unit:'عدد'}];
+const make=(key:string,qty:number):ProductionReceipt=>({id:key,number:1,order_id:'order',order_name:'بایگان',order_code:'MFG-1',stage_name:'لویس',source_task_id:'laser',destination_task_id:'skive',status:'sent',revision:1,sender_name:'لیزر',receiver_name:'لویس',can_send:false,can_receive:true,can_proxy:false,events:[],kit_recipe:recipe,lines:[{id:key,kit_key:key,product_name:key,unit:'عدد',sent:qty,received:0}]});
+const receipts=[make('ch1',6),make('ch2',36)];
+assert.equal(groupWorkerReceipts(receipts).length,1);assert.equal(receiptKitSummary(receipts,'pending')?.complete,3);assert.deepEqual(receiptKitSummary(receipts,'pending')?.remainder,[]);
+receipts[0].lines[0].sent=8;const partial=receiptKitSummary(receipts,'pending');assert.equal(partial?.complete,3);assert.equal(partial?.remainder[0].quantity,2);
+assert.equal(receiptKitSummary([receipts[0]],'sent')?.complete,0,'missing piece type cannot become complete products');
+receipts[0].lines[0].received=2;assert.equal(receiptKitSummary(receipts,'pending')?.complete,3);
+assert.equal(receiptKitSummary(receipts,'received')?.complete,0);
+assert.equal(receiptKitSummary(receipts,'pending',{ch1:2,ch2:12})?.complete,1);
+assert.equal(groupWorkerReceipts([receipts[0],{...receipts[1],order_id:'other'}]).length,2);
+assert.equal(groupWorkerReceipts([receipts[0],{...receipts[1],destination_task_id:'other-line'}]).length,2);
+assert.equal(receiptKitSummary([{...receipts[0],returned_at:'now'}],'received'),null);
+assert.equal(receiptKitSummary([{...receipts[0],kit_recipe:undefined}],'sent'),null);
+assert.equal(receiptKitSummary([{...receipts[0],lines:[{...receipts[0].lines[0],unit:'فوت مربع'}]}],'sent'),null);
+console.log('PASS receipt grouping: complete kits, residual pieces, absent type, partial receipt, mixed units, returned stock, order and line isolation');

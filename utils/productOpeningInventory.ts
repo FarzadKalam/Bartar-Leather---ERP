@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { assertIncomingBundleShelves } from './manualStockMovements';
 import { applyInventoryDeltas, syncMultipleProductsStock } from './inventoryTransactions';
 import { convertArea, HARD_CODED_UNIT_OPTIONS, type UnitValue } from './unitConversions';
 import { buildStockTransferPayload } from './stockTransferHelpers';
@@ -189,6 +190,10 @@ export const persistProductOpeningInventory = async ({
   }
 
   const deltas: Array<{ productId: string; shelfId: string; bundleId?: string | null; delta: number; unit?: string | null }> = [];
+
+  await assertIncomingBundleShelves(supabase, rowsWithQty.map(row => ({
+    voucherType: 'incoming', bundleId: row.bundleId, toShelfId: row.shelfId,
+  })));
   const bundleItems = rowsWithQty
     .filter(row => row.bundleId) // فقط ردیف‌هایی که بسته دارند
     .map(row => ({

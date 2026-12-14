@@ -35,14 +35,13 @@ import { usePrintManager } from '../utils/printTemplates/usePrintManager';
 import { toPersianNumber } from '../utils/persianNumberFormatter';
 import { convertArea, resolveUnitConversionWidthMm } from '../utils/unitConversions';
 import { formatStockPrintValue } from '../utils/stockPrintFormatter';
-import QrScanPopover from '../components/QrScanPopover';
 import { PRODUCTION_MESSAGES } from '../utils/productionMessages';
 import { getRecordTitle } from '../utils/recordTitle';
 import { getErrorMessage } from '../utils/errorHandling';
 import { commitProduction, prepareProductionMoves } from '../utils/productionTransaction';
 import { saveReceiptDrafts, productionTransitShelf } from '../utils/productionReceipts';
 import ProductionReceiptBoard from '../components/production/ProductionReceiptBoard';
-import { finalStageConsumption } from '../utils/finalStageConsumption';
+import CompleteProductionVariant from '../components/production/CompleteProductionVariant';
 import { planProductionReturn } from '../utils/productionReturn';
 import type { ProductionMove } from '../utils/productionWorkflow';
 import { CREATE_NEW_BUNDLE_VALUE, USE_SOURCE_BUNDLE_VALUE, hasTargetBundleSelection, isCreateNewBundleValue, isUseSourceBundleValue } from '../utils/productionBundles';
@@ -70,10 +69,6 @@ import {
   resolveProductAttributeGroupLabel,
   shouldPrefixProductAttributeGroup,
 } from '../utils/productCatalog';
-import {
-  resolveCatalogProductMatch,
-  type ResolveCatalogProductMatchResult,
-} from '../utils/productCatalogResolver';
 import { getAllowNegativeInventory } from '../utils/companySettings';
 import { normalizeStoragePublicUrl, normalizeStoragePublicUrlsInRecord } from '../utils/storageUrls';
 import { BUNDLE_PRODUCTS_PRINT_FIELD } from '../utils/productBundlePrint';
@@ -147,15 +142,6 @@ const ModuleShow: React.FC = () => {
     return () => { active = false; };
   }, [productionModal]);
   const [startMaterials, setStartMaterials] = useState<StartMaterialGroup[]>([]);
-  const [outputProductOptions, setOutputProductOptions] = useState<{ label: string; value: string; product_type?: string | null }[]>([]);
-  const [outputShelfOptions, setOutputShelfOptions] = useState<{ label: string; value: string }[]>([]);
-  const [outputProductId, setOutputProductId] = useState<string | null>(null);
-  const [outputShelfId, setOutputShelfId] = useState<string | null>(null);
-  const [isCreateProductOpen, setIsCreateProductOpen] = useState(false);
-  const [outputProductType, setOutputProductType] = useState<'semi' | 'final' | null>(null);
-  const [outputMode, setOutputMode] = useState<'existing' | 'new'>('existing');
-  const [outputResolution, setOutputResolution] = useState<ResolveCatalogProductMatchResult | null>(null);
-  const [productionQuantityPreview, setProductionQuantityPreview] = useState<number | null>(null);
   const [statusLoading, setStatusLoading] = useState(false);
   const [stockMovementQuickAddSignal, setStockMovementQuickAddSignal] = useState(0);
   const optionsCacheRef = useRef<Map<string, { dynamicOptions: Record<string, any[]>; relationOptions: Record<string, any[]> }>>(new Map());
@@ -181,10 +167,6 @@ const ModuleShow: React.FC = () => {
     return Number.isFinite(parsed) ? parsed : 0;
   }, []);
 
-  const getOrderQuantity = useCallback((override?: number | null) => {
-    return readOrderQuantity(data, override);
-  }, [data, readOrderQuantity]);
-
   const resolveProductionQuantity = useCallback(async (record?: any) => {
     const qtyFromLines = await fetchProductionQuantity();
     if (typeof qtyFromLines === 'number' && qtyFromLines > 0) return qtyFromLines;
@@ -193,10 +175,6 @@ const ModuleShow: React.FC = () => {
     return 0;
   }, [data, fetchProductionQuantity, readOrderQuantity]);
 
-  const filteredOutputProductOptions = useMemo(() => {
-    if (!outputProductType) return outputProductOptions;
-    return outputProductOptions.filter((item) => String(item?.product_type || '') === outputProductType);
-  }, [outputProductOptions, outputProductType]);
 
   const categoryLabelMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -398,7 +376,7 @@ const ModuleShow: React.FC = () => {
           sourceShelfId: sourceShelfId ? String(sourceShelfId) : null,
           sourceBundleId: sourceBundleId ? String(sourceBundleId) : null,
           productionShelfId: order?.production_shelf_id || null,
-          deliveryType: inferGroupDefaultDeliveryType(pieces, row?.delivery_type ?? row?.deliveryType),
+          deliveryType: categoryLabel === 'چرم' ? 'bulk' : inferGroupDefaultDeliveryType(pieces, row?.delivery_type ?? row?.deliveryType),
           pieces,
           deliveryRows: [],
           totalPerItemUsage,
@@ -674,60 +652,6 @@ const ModuleShow: React.FC = () => {
       // ignore storage errors
     }
   }, [startDraftStorageKey]);
-
-  const buildConsumptionMoves = useCallback((order: any, quantity: number, productionShelfId: string) => {
-    const tables = ['items_leather', 'items_lining', 'items_fitting', 'items_accessory'];
-    const moves: Array<{ product_id: string; from_shelf_id: string; to_shelf_id: string; bundle_id?: string | null; quantity: number; unit?: string | null }> = [];
-    tables.forEach((table) => {
-      const rows = Array.isArray(order?.[table]) ? order[table] : [];
-      rows.forEach((row: any) => {
-        const usage = parseFloat(row?.usage ?? row?.quantity ?? row?.qty ?? row?.count ?? 0) || 0;
-        if (usage <= 0) return;
-        const productId = row?.selected_product_id || row?.product_id;
-        if (!productId) return;
-        moves.push({
-          product_id: productId,
-          from_shelf_id: productionShelfId,
-          to_shelf_id: productionShelfId,
-          bundle_id: row?.source_bundle_id || row?.bundle_id || null,
-          quantity: usage * quantity,
-          unit: row?.main_unit ? String(row.main_unit) : null,
-        });
-      });
-    });
-    return moves;
-  }, []);
-
-  const resolveConsumption = async (quantity: number) => {
-    const tasks: any[] = [];
-    for (let offset = 0; ; offset += 500) {
-      const { data: rows, error } = await supabase.from('tasks')
-        .select('id, sort_order, production_line_id, production_shelf_id, recurrence_info')
-        .eq('related_production_order', id).order('id').range(offset, offset + 499);
-      if (error) throw error;
-      tasks.push(...(rows || []));
-      if ((rows || []).length < 500) break;
-    }
-    const final = finalStageConsumption(tasks || []);
-    const moves: ProductionMove[] = final ?? (data.production_moves?.length
-      ? data.production_moves : buildConsumptionMoves(data, quantity, data.production_shelf_id));
-    if (!moves.length) throw new Error('مواد قابل مصرف در مرحلهٔ نهایی ثبت نشده است.');
-    if (moves.some(m => !(m.target_bundle_id || m.bundle_id) || !m.to_shelf_id)) throw new Error('قفسه یا بستهٔ مصرف مشخص نشده است.');
-    return moves;
-  };
-
-  const finishProduction = async (moves: ProductionMove[], product: string, shelf: string, qty: number) => {
-    const deltas = moves.map(m => ({ productId: m.product_id, shelfId: m.to_shelf_id,
-      bundleId: m.target_bundle_id || m.bundle_id || null, delta: -m.quantity, unit: m.unit }));
-    deltas.push({ productId: product, shelfId: shelf, bundleId: null, delta: qty, unit: null });
-    const transfers = deltas.map(d => ({ transfer_type: 'production', production_order_id: id,
-      product_id: d.productId, from_shelf_id: d.delta < 0 ? d.shelfId : null,
-      to_shelf_id: d.delta > 0 ? d.shelfId : null, bundle_id: d.bundleId,
-      required_qty: Math.abs(d.delta), delivered_qty: Math.abs(d.delta) }));
-    await commitProduction({ kind: 'complete', orders: [{ id: id!, revision: data.production_revision || 0,
-      patch: { production_output_qty: qty, production_output_product_id: product, production_output_shelf_id: shelf } }], deltas, transfers });
-    await fetchRecord();
-  };
 
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [currentUserRoleId, setCurrentUserRoleId] = useState<string | null>(null);
@@ -1085,65 +1009,6 @@ const ModuleShow: React.FC = () => {
     setSourceBundleOptionsByProduct(nextBundles);
   }, []);
 
-  const loadOutputShelves = useCallback(async () => {
-    const { data: shelves } = await supabase
-      .from('shelves')
-      .select('id, shelf_number, name, warehouses(name)')
-      .limit(500);
-    const options = (shelves || []).map((row: any) => ({
-      value: row.id,
-      label: `${row.shelf_number || row.name || 'قفسه بدون عنوان'}${row?.warehouses?.name ? ` - ${row.warehouses.name}` : ''}`
-    }));
-    setOutputShelfOptions(options);
-  }, []);
-
-  const loadOutputProducts = useCallback(async () => {
-    let query = supabase
-      .from('products')
-      .select('id, name, system_code, product_type, catalog_role')
-      .limit(500);
-    query = applyRelationTargetFilters(query, 'products', 'output_product_id');
-    const { data: products } = await query;
-    const filteredRows = filterRelationRows((products || []) as any[], 'products', 'output_product_id');
-    const options = filteredRows.map((row: any) => ({
-      value: row.id,
-      label: formatRelationOptionLabel('products', row.name, row.system_code),
-      product_type: row.product_type || null,
-    }));
-    setOutputProductOptions(options);
-  }, []);
-
-  const resolveOutputProductIdentity = useCallback(async (
-    productType: 'semi' | 'final' | null,
-    options?: { autoSelect?: boolean },
-  ) => {
-    if (moduleId !== 'production_orders' || !productType) {
-      setOutputResolution(null);
-      return null;
-    }
-
-    const resolution = await resolveCatalogProductMatch({
-      supabase: supabase as any,
-      values: {
-        ...(data || {}),
-        product_type: productType,
-      },
-      productType,
-    });
-
-    setOutputResolution(resolution);
-
-    if (options?.autoSelect !== false) {
-      const suggestedProduct = resolution.exactProduct || resolution.fallbackProduct;
-      setOutputProductId(suggestedProduct?.id || null);
-      if (suggestedProduct?.id) {
-        setOutputMode('existing');
-      }
-    }
-
-    return resolution;
-  }, [data, moduleId]);
-
   const openProductionModal = async (type: 'start' | 'stop' | 'complete') => {
     if (type === 'start') {
       let modalRecord = data;
@@ -1219,7 +1084,6 @@ const ModuleShow: React.FC = () => {
         ...(modalRecord || {}),
         quantity: data?.quantity ?? modalRecord?.quantity,
       });
-      setProductionQuantityPreview(resolvedQty > 0 ? resolvedQty : null);
       const baseGroups = buildStartMaterialsDraft(modalRecord, resolvedQty);
       const selectedProductIds: string[] = Array.from(
         new Set(
@@ -1294,18 +1158,6 @@ const ModuleShow: React.FC = () => {
       setStartMaterials(mergedGroups);
       await loadProductionShelves();
       await loadSourceShelvesByProduct(selectedProductIds);
-      setProductionModal(type);
-      return;
-    }
-    if (type === 'complete') {
-      await loadOutputShelves();
-      await loadOutputProducts();
-      const resolvedQty = await resolveProductionQuantity();
-      setProductionQuantityPreview(resolvedQty > 0 ? resolvedQty : null);
-      setOutputMode('existing');
-      setOutputProductId(null);
-      setOutputProductType(null);
-      setOutputResolution(null);
       setProductionModal(type);
       return;
     }
@@ -2769,139 +2621,6 @@ const ModuleShow: React.FC = () => {
     }
   };
 
-  const handleConfirmCompleteProduction = async () => {
-    try {
-      if (!outputProductType) {
-        msg.error('نوع محصول تولید شده را انتخاب کنید.');
-        return;
-      }
-      if (!outputProductId) {
-        msg.error(PRODUCTION_MESSAGES.requireOutputProduct);
-        return;
-      }
-      if (!outputShelfId) {
-        msg.error(PRODUCTION_MESSAGES.requireOutputShelf);
-        return;
-      }
-      const normalizedQty = await resolveProductionQuantity();
-      if (!normalizedQty || normalizedQty <= 0) {
-        msg.error(PRODUCTION_MESSAGES.requireQuantity);
-        return;
-      }
-      const consumptionMoves = await resolveConsumption(normalizedQty);
-      setStatusLoading(true);
-      await finishProduction(consumptionMoves, outputProductId, outputShelfId, normalizedQty);
-      msg.success('تولید تکمیل شد');
-      setProductionModal(null);
-    } catch (e: any) {
-      msg.error(e.message || 'خطا در تکمیل تولید');
-    } finally {
-      setStatusLoading(false);
-    }
-  };
-
-  const buildNewProductInitialValues = () => {
-    const suggestedParentId = String(outputResolution?.parentProduct?.id || '').trim() || null;
-    return {
-      name: data?.name || '',
-      catalog_role: suggestedParentId ? 'variant' : 'standalone',
-      parent_product_id: suggestedParentId,
-      product_type: outputProductType || 'final',
-      category: data?.category || null,
-      product_category: data?.product_category || null,
-      model_name: data?.model_name || null,
-      sewing_type: data?.sewing_type || null,
-      leather_type: data?.leather_type || null,
-      leather_colors: Array.isArray(data?.leather_colors) ? data.leather_colors : [],
-      leather_finish_1: data?.leather_finish_1 || null,
-      leather_effect: Array.isArray(data?.leather_effect) ? data.leather_effect : [],
-      leather_sort: data?.leather_sort || null,
-      lining_material: data?.lining_material || null,
-      lining_color: data?.lining_color || null,
-      lining_width: data?.lining_width || null,
-      acc_material: data?.acc_material || null,
-      fitting_type: data?.fitting_type || null,
-      fitting_material: data?.fitting_material || null,
-      fitting_colors: Array.isArray(data?.fitting_colors) ? data.fitting_colors : [],
-      fitting_size: data?.fitting_size || null,
-      related_bom: data?.bom_id || null,
-      production_order_id: id || null,
-      grid_materials: data?.grid_materials || [],
-      product_inventory: [],
-      auto_name_enabled: true,
-    } as any;
-  };
-
-  const handleCreateProductSave = async (values: any, meta?: { productInventory?: any[] }) => {
-    try {
-      setStatusLoading(true);
-      const outputShelf = outputShelfId || null;
-      if (!outputShelf) {
-        msg.error(PRODUCTION_MESSAGES.requireOutputShelf);
-        return;
-      }
-
-      const openingInventoryRows = Array.isArray(meta?.productInventory) ? meta!.productInventory : [];
-      const hasOpeningInventory = openingInventoryRows.some((row: any) => (parseFloat(row?.stock) || 0) > 0);
-      if (hasOpeningInventory) {
-        msg.error('برای محصول خروجی تولید، موجودی اولیه وارد نکنید. موجودی از خود عملیات تکمیل تولید ثبت می‌شود.');
-        return;
-      }
-
-      const normalizedQty = await resolveProductionQuantity();
-      if (!normalizedQty || normalizedQty <= 0) {
-        msg.error(PRODUCTION_MESSAGES.requireQuantity);
-        return;
-      }
-
-      const consumptionMoves = await resolveConsumption(normalizedQty);
-
-      const { data: authData } = await supabase.auth.getUser();
-      const userId = authData?.user?.id || null;
-      const resolution = await resolveCatalogProductMatch({
-        supabase: supabase as any,
-        values: {
-          ...(data || {}),
-          ...(values || {}),
-          product_type: outputProductType || values?.product_type || 'final',
-          related_bom: values?.related_bom || data?.bom_id || null,
-        },
-        productType: outputProductType || values?.product_type || 'final',
-      });
-      setOutputResolution(resolution);
-
-      let productId = resolution.exactProduct?.id || resolution.fallbackProduct?.id || null;
-      if (!productId) {
-        const persisted = await persistProductCatalogData({
-          supabase: supabase as any,
-          userId,
-          values,
-        });
-        const { data: inserted, error } = await supabase
-          .from('products')
-          .select('id, main_unit, sub_unit')
-          .eq('id', persisted.id)
-          .single();
-        if (error) throw error;
-        productId = inserted?.id;
-      }
-      if (!productId) throw new Error('ثبت محصول ناموفق بود');
-      setOutputProductId(productId);
-      setOutputShelfId(outputShelf);
-      await finishProduction(consumptionMoves, productId, outputShelf, normalizedQty);
-      msg.success(
-        resolution.exactProduct || resolution.fallbackProduct
-          ? 'محصول متناظر پیدا شد، موجودی آن افزایش یافت و سفارش تکمیل شد'
-          : 'محصول جدید ایجاد شد و سفارش تکمیل شد'
-      );
-      setIsCreateProductOpen(false);
-    } catch (e: any) {
-      msg.error(getErrorMessage(e, 'خطا در ایجاد محصول'));
-    } finally {
-      setStatusLoading(false);
-    }
-  };
-
   const handleRecordPatch = useCallback((patch: Record<string, any>) => {
     setData((prev: any) => ({ ...(prev || {}), ...patch }));
   }, []);
@@ -3343,162 +3062,7 @@ const ModuleShow: React.FC = () => {
             </div>
           </Modal>
 
-          <Modal
-            title={PRODUCTION_MESSAGES.completeTitle}
-            open={productionModal === 'complete'}
-            onOk={outputMode === 'existing' ? handleConfirmCompleteProduction : undefined}
-            onCancel={() => setProductionModal(null)}
-            okText={outputMode === 'existing' ? 'ثبت تکمیل' : undefined}
-            cancelText="انصراف"
-            confirmLoading={statusLoading}
-            destroyOnHidden
-            footer={outputMode === 'existing' ? undefined : null}
-          >
-            <div className="space-y-4">
-              <div className="text-sm text-gray-700 whitespace-pre-line">
-                تعداد "{toPersianNumber(getOrderQuantity(productionQuantityPreview))}" عدد از محصول بر اساس شناسنامه تولید "{getFieldValueLabel('bom_id', data?.bom_id) || '-'}" تولید شد.
-              </div>
-
-              <div className="rounded-xl border border-gray-200 bg-white p-3 space-y-2">
-                <div className="text-xs text-gray-500">قفسه نگهداری محصول تولید شده:</div>
-                <div className="flex items-center gap-2">
-                  <Select
-                    placeholder="انتخاب قفسه مقصد"
-                    value={outputShelfId}
-                    onChange={(val) => setOutputShelfId(val)}
-                    options={outputShelfOptions}
-                    showSearch
-                    optionFilterProp="label"
-                    className="w-full"
-                    getPopupContainer={() => document.body}
-                  />
-                  <QrScanPopover
-                    label=""
-                    buttonProps={{ type: 'default', shape: 'circle' }}
-                    onScan={({ moduleId: scannedModule, recordId: scannedRecordId }) => {
-                      if (scannedModule === 'shelves' && scannedRecordId) {
-                        setOutputShelfId(scannedRecordId);
-                      }
-                    }}
-                  />
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-gray-200 bg-gray-50 p-3 space-y-2">
-                <div className="text-xs text-gray-500">نوع محصول تولید شده:</div>
-                <Select
-                  placeholder="انتخاب نوع محصول"
-                  value={outputProductType}
-                  onChange={(val) => {
-                    setOutputProductType(val);
-                    setOutputProductId(null);
-                    void resolveOutputProductIdentity(val, { autoSelect: true });
-                  }}
-                  options={[
-                    { label: 'بسته نیمه آماده', value: 'semi' },
-                    { label: 'محصول نهایی', value: 'final' },
-                  ]}
-                  className="w-full"
-                  getPopupContainer={() => document.body}
-                />
-              </div>
-
-              <div className="rounded-xl border border-gray-200 bg-white p-3 space-y-3">
-                <div className="text-xs text-gray-500">روش ثبت محصول خروجی:</div>
-                {outputProductType && outputResolution && (
-                  <div className="rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-xs text-blue-700">
-                    {outputResolution.exactProduct
-                      ? `محصول متناظر بر اساس هویت کاننیکال پیدا شد: ${outputResolution.exactProduct.name || outputResolution.exactProduct.system_code || outputResolution.exactProduct.id}`
-                      : outputResolution.fallbackProduct
-                        ? `یک محصول موجود با این مشخصات پیدا شد و برای افزودن موجودی پیشنهاد می‌شود: ${outputResolution.fallbackProduct.name || outputResolution.fallbackProduct.system_code || outputResolution.fallbackProduct.id}`
-                        : outputResolution.parentProduct
-                          ? `محصول مادر متناظر پیدا شد. اگر محصول جدید بسازید، فرم روی متغیر زیرِ "${outputResolution.parentProduct.name || outputResolution.parentProduct.system_code || outputResolution.parentProduct.id}" پیش‌فرض می‌شود.`
-                          : 'برای این هویت محصول متناظر فعالی پیدا نشد؛ می‌توانید محصول جدید ثبت کنید.'}
-                  </div>
-                )}
-                <div className="flex items-center gap-2">
-                  <Button
-                    type={outputMode === 'existing' ? 'primary' : 'default'}
-                    onClick={() => setOutputMode('existing')}
-                  >
-                    افزودن به محصول فعلی
-                  </Button>
-                  <Button
-                    type={outputMode === 'new' ? 'primary' : 'default'}
-                    onClick={() => setOutputMode('new')}
-                  >
-                    تعریف محصول جدید
-                  </Button>
-                </div>
-
-                {outputMode === 'existing' && (
-                  <div className="space-y-2">
-                    <div className="text-xs text-gray-500">به موجودی یکی از محصولات فعلی اضافه کنید:</div>
-                    <div className="flex items-center gap-2">
-                      <Select
-                        placeholder="انتخاب محصول"
-                        value={outputProductId}
-                        onChange={(val) => setOutputProductId(val)}
-                        options={filteredOutputProductOptions}
-                        showSearch
-                        optionFilterProp="label"
-                        className="w-full"
-                        getPopupContainer={() => document.body}
-                      />
-                      <QrScanPopover
-                        label=""
-                        buttonProps={{ type: 'default', shape: 'circle' }}
-                        onScan={({ moduleId: scannedModule, recordId: scannedRecordId }) => {
-                          if (scannedModule === 'products' && scannedRecordId) {
-                            const match = filteredOutputProductOptions.find((item) => item.value === scannedRecordId);
-                            if (!match) {
-                              msg.error('این محصول با نوع انتخاب‌شده همخوانی ندارد.');
-                              return;
-                            }
-                            setOutputProductId(scannedRecordId);
-                          }
-                        }}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {outputMode === 'new' && (
-                  <div className="rounded-xl border border-dashed border-gray-300 bg-gray-50 p-3 flex items-center justify-between">
-                    <div className="text-xs text-gray-500">محصول جدید بسازید:</div>
-                    <Button
-                      onClick={() => {
-                        if (!outputShelfId) {
-                          msg.error(PRODUCTION_MESSAGES.requireOutputShelf);
-                          return;
-                        }
-                        if (!outputProductType) {
-                          msg.error('نوع محصول تولید شده را انتخاب کنید.');
-                          return;
-                        }
-                        setProductionModal(null);
-                        setIsCreateProductOpen(true);
-                      }}
-                      type="dashed"
-                    >
-                      تعریف محصول جدید
-                    </Button>
-                  </div>
-                )}
-              </div>
-            </div>
-          </Modal>
-
-          {isCreateProductOpen && MODULES['products'] && (
-            <SmartForm
-              module={MODULES['products']}
-              visible={isCreateProductOpen}
-              title="ایجاد محصول جدید از سفارش تولید"
-              initialValues={buildNewProductInitialValues()}
-              onCancel={() => setIsCreateProductOpen(false)}
-              onSave={handleCreateProductSave}
-            />
-          )}
+          {productionModal === 'complete' && id && <CompleteProductionVariant orderId={id} onClose={() => setProductionModal(null)} onCompleted={() => { void fetchRecord(); }} />}
         </>
       )}
 

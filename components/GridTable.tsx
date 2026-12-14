@@ -1,3 +1,5 @@
+import {resolveQrProduct} from '../utils/qrProduct';
+import { remapMovedBomRoutes } from '../utils/bomGroupRoutes';
 import { calculateMaterialRow, materialRowsForPersistence, materialPieceForProduct, materialCategoryChange } from '../utils/materialRowCalculations';
 import ResizableTable from './ResizableTable';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -609,7 +611,13 @@ const GridTable: React.FC<GridTableProps> = ({
     }
     // BOM routes reference these stable keys. Removing one silently detaches material destinations.
     const payload = materialRowsForPersistence(rows || [], moduleId);
-    const { error } = await supabase.from(moduleId).update({ [block.id]: payload }).eq('id', recordId);
+    const patch: Record<string, unknown> = { [block.id]: payload };
+    if (block.id === 'grid_materials' && ['production_orders', 'production_boms'].includes(moduleId)) {
+      const { data: current, error: readError } = await supabase.from(moduleId).select('production_stages_draft').eq('id', recordId).single();
+      if (readError) throw readError;
+      patch.production_stages_draft = remapMovedBomRoutes(current?.production_stages_draft || [], payload);
+    }
+    const { error } = await supabase.from(moduleId).update(patch).eq('id', recordId);
     if (error) throw error;
     setData(payload);
     setTempData(payload);
@@ -869,7 +877,7 @@ const GridTable: React.FC<GridTableProps> = ({
 
     const clonePieces = selectedPieces.map((piece: any) => ({
       ...piece,
-      key: createPieceKey(),
+      key: action === 'move' ? piece.key : createPieceKey(),
     }));
 
     let nextData = [...source];
@@ -1235,7 +1243,7 @@ const GridTable: React.FC<GridTableProps> = ({
                     }}
                   />
                   <QrScanPopover
-                    label=""
+                    label="اسکن QR ماده یا کالا"
                     buttonClassName="shrink-0"
                     onScan={async (scan) => {
                       if (!scan.recordId || scan.moduleId !== 'products') return;
@@ -1404,12 +1412,12 @@ const GridTable: React.FC<GridTableProps> = ({
                       })()}
                       {rowCanEdit && (
                         <QrScanPopover
-                          label=""
+                          label="اسکن QR ماده یا کالا"
                           buttonClassName="shrink-0 !text-white hover:!text-white/90"
                           onScan={async (scan) => {
-                            if (scan.recordId && scan.moduleId === 'products') {
-                              await applySelectedProduct(rowIndex, scan.recordId);
-                            }
+                            const product = await resolveQrProduct(scan);
+                            if(product.catalog_role==='parent')throw new Error('متغیر محصول را اسکن کنید.');
+                            await applySelectedProduct(rowIndex, product.id);
                           }}
                           buttonProps={{ type: 'text', size: 'small' }}
                         />

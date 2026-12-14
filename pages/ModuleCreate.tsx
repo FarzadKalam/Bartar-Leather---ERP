@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useForm } from "@refinedev/antd";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { MODULES } from "../moduleRegistry";
 import SmartForm from "../components/SmartForm";
 import { Button, Result, Spin } from "antd";
@@ -12,10 +12,13 @@ import { syncCustomerLevelsByInvoiceCustomers } from "../utils/customerLeveling"
 import { attachTaskCompletionIfNeeded } from "../utils/taskCompletion";
 import { persistProductOpeningInventory } from "../utils/productOpeningInventory";
 import { persistProductCatalogData } from "../utils/productCatalogPersistence";
+import {insertInvoiceOnce} from '../utils/invoiceInsert';
 
 export const ModuleCreate = () => {
   const { moduleId } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const companion = new URLSearchParams(location.search).get('companion') === '1';
   const moduleConfig = moduleId ? MODULES[moduleId] : null;
   const [permissionLoading, setPermissionLoading] = useState(true);
   const [canCreate, setCanCreate] = useState(true);
@@ -146,11 +149,7 @@ export const ModuleCreate = () => {
           onSave={async (values, meta) => {
             try {
               if (moduleId === "invoices" || moduleId === "purchase_invoices") {
-                const { data: inserted, error } = await supabase
-                  .from(moduleConfig.table)
-                  .insert(values)
-                  .select("*")
-                  .single();
+                const { data: inserted, error } = await insertInvoiceOnce(supabase,moduleConfig.table,values);
                 if (error) throw error;
                 if (!inserted?.id) throw new Error("ثبت فاکتور ناموفق بود");
 
@@ -225,6 +224,13 @@ export const ModuleCreate = () => {
                 ? attachTaskCompletionIfNeeded(values)
                 : values;
 
+              if (companion && moduleId === 'production_group_orders') {
+                const {data: created, error} = await supabase.from(moduleConfig.table).insert(payload).select('id').single();
+                if (error) throw error;
+                await runWorkflowsForEvent({moduleId, event:'create', currentRecord:{...payload,id:created.id}});
+                navigate(`/${moduleId}/${created.id}?companion=1&step=2`);
+                return;
+              }
               await formProps.onFinish?.(payload);
               if (moduleId) {
                 await runWorkflowsForEvent({

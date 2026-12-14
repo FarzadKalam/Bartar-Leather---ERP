@@ -896,6 +896,8 @@ const ExcelImportWizard: React.FC<ExcelImportWizardProps> = ({
     const materialMatrix = findSheetMatrix(workbookSheets, "مواد اولیه");
     const routeMatrix = findSheetMatrix(workbookSheets, "گردش قطعات");
     const routeRows = routeMatrix ? matrixToSheetData(routeMatrix, true).rows.filter(buildRowHasAnyValue) : [];
+    const patternMatrix = findSheetMatrix(workbookSheets, "الگوهای برش اول");
+    const patternRows = patternMatrix ? matrixToSheetData(patternMatrix, true).rows.filter(buildRowHasAnyValue) : [];
     const draftStagesMatrix = findSheetMatrixByCandidates(workbookSheets, [
       "مراحل پیش نویس تولید",
       "مراحل پیش‌نویس تولید",
@@ -916,7 +918,7 @@ const ExcelImportWizard: React.FC<ExcelImportWizardProps> = ({
       return;
     }
     const bomKeys = new Set(bomRows.map(row => getCellValue(row, "کلید BOM", "عنوان مدل")));
-    if (routeRows.some(row => !bomKeys.has(getCellValue(row, "کلید BOM")))) {
+    if ([...routeRows,...patternRows].some(row => !bomKeys.has(getCellValue(row, "کلید BOM")))) {
       message.error("کلید BOM بعضی ردیف‌های گردش قطعات در شیت BOM تعریف نشده است.");
       return;
     }
@@ -1185,6 +1187,14 @@ const ExcelImportWizard: React.FC<ExcelImportWizardProps> = ({
             quantity: parseNumber(getCellValue(route, "مقدار برای یک محصول")), unit: getCellValue(route, "واحد"),
           }));
           const stages = draftStagesByBom.get(bomKey) || [];
+          const importedPatterns = patternRows.filter(row=>getCellValue(row,"کلید BOM")===bomKey).map(row=>({
+            routeCode:getCellValue(row,"کد مسیر"),code:getCellValue(row,"کد الگو"),
+            lengthMm:parseNumber(getCellValue(row,"طول (میلیمتر)")) ?? NaN,
+            widthMm:parseNumber(getCellValue(row,"عرض (میلیمتر)")) ?? NaN,
+            count:parseNumber(getCellValue(row,"تعداد برای یک محصول")) ?? NaN,
+            wastePercent:parseNumber(getCellValue(row,"پرت چرم (%)")) ?? NaN,
+          }));
+          if (importedPatterns.length && !routeMatrix) throw new Error('الگوهای برش اول به شیت گردش قطعات نیاز دارند.');
           if (routeMatrix && !draftStagesMatrix) throw new Error("ورود گردش قطعات به شیت مراحل پیش نویس تولید نیاز دارد.");
           const payload = {
             name,
@@ -1192,7 +1202,7 @@ const ExcelImportWizard: React.FC<ExcelImportWizardProps> = ({
             product_category: getCellValue(row, "دسته بندی محصول") || null,
             model_name: getCellValue(row, "نام مدل") || null,
             grid_materials,
-            ...(draftStagesMatrix ? { production_stages_draft: routeMatrix ? importBomRoutes(stages, grid_materials, importedRoutes) : stages } : {}),
+            ...(draftStagesMatrix ? { production_stages_draft: routeMatrix ? importBomRoutes(stages, grid_materials, importedRoutes, importedPatterns) : stages } : {}),
           };
 
           const { data: existing, error: lookupError } = await withTimeout(

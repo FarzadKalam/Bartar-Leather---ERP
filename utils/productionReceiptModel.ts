@@ -1,11 +1,16 @@
-/** Quantities are always in the product's stock unit; different units are never added. */
+/** Quantities use the receipt unit (pattern count or stock unit); different units are never added. */
 export type ReceiptLine = {
   id: string; product_name: string; unit: string; sent: number; received: number;
+  pattern_code?: string;
+  kit_key?: string;
   source_label?: string; target_label?: string;
 };
 export type ProductionReceipt = {
   id: string; number: number; order_id: string; order_name: string; stage_name: string;
+  order_code?: string;kit_recipe?:{key:string;name:string;perItem:number;unit:string}[];
   status: 'draft' | 'sent' | 'partial' | 'received' | 'cancelled'; revision: number;
+  route_id?: string; route_quantity?: number;
+  source_task_id?: string | null; destination_task_id?: string | null;
   returned_at?: string | null;
   sender_name: string; receiver_name: string; can_send: boolean; can_receive: boolean; can_proxy: boolean;
   lines: ReceiptLine[]; events: { action: string; actor: string; at: string; reason: string; quantities: Record<string, number> }[];

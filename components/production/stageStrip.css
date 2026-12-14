@@ -1,0 +1,31 @@
+@media (max-width: 600px) {
+  .production-stage-strip {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    gap: 8px;
+    border: 0;
+    background: transparent;
+  }
+  .production-stage-strip > [role="button"] {
+    min-width: 0;
+    min-height: 108px;
+    border-radius: 12px;
+    border: 1px solid #d4e1dc;
+  }
+  .production-stage-strip .production-stage-card-content {
+    padding: 34px 8px 12px;
+    overflow: visible;
+  }
+  .production-stage-strip .production-stage-card-content > span:not(.ant-avatar) {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+    line-height: 1.8;
+  }
+}
+@media (max-width: 360px) {
+  .production-stage-strip { grid-template-columns: minmax(0, 1fr); }
+}

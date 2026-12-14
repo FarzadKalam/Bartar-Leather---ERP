@@ -2,6 +2,7 @@
     "extends":  "./tsconfig.json",
     "compilerOptions":  {
                             "noEmit":  false,
+                            "esModuleInterop": true,
                             "outDir":  ".tmp-tests",
                             "rootDir":  ".",
                             "module":  "CommonJS",
@@ -19,6 +20,12 @@
                             "noCheck":  true
                         },
     "include":  [
+                    "tests/productionStageDisplay.test.ts",
+                    "tests/workerReceiptGroups.test.ts",
+                    "tests/stageAllocationReturn.test.ts",
+                    "tests/cuttingConversionReturn.test.ts",
+                    "tests/workerPortal.test.ts",
+                    "tests/productionUnitFactors.test.ts",
                     "tests/productionDelivery.test.ts",
                     "tests/productCatalog.test.ts",
                     "utils/productCatalogPersistence.ts",

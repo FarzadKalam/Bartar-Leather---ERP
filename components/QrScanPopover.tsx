@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Popover, Input, Button } from 'antd';
+import { Modal, Input, Button } from 'antd';
 import type { ButtonProps } from 'antd';
 import { QrcodeOutlined } from '@ant-design/icons';
 import { Html5Qrcode } from 'html5-qrcode';
@@ -11,7 +11,7 @@ interface QrScanResult {
 }
 
 interface QrScanPopoverProps {
-  onScan: (result: QrScanResult) => void;
+  onScan: (result: QrScanResult) => void | Promise<void>;
   label?: string;
   buttonClassName?: string;
   buttonProps?: ButtonProps;
@@ -19,8 +19,10 @@ interface QrScanPopoverProps {
   popupZIndex?: number;
 }
 
-const SCAN_BOX_SIZE = { width: 220, height: 220 };
-const SCAN_CONFIG = { fps: 10, qrbox: SCAN_BOX_SIZE };
+const SCAN_CONFIG = { fps: 10, aspectRatio: 1, qrbox: (width: number, height: number) => {
+  const side = Math.floor(Math.min(width, height) * 0.9);
+  return {width: side, height: side};
+} };
 
 const pickPreferredCamera = async () => {
   const cameras = await Html5Qrcode.getCameras();
@@ -83,6 +85,10 @@ const QrScanPopover: React.FC<QrScanPopoverProps> = ({
 }) => {
   const [value, setValue] = useState('');
   const [open, setOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const scanPending = useRef(false);
+  const scanHandler = useRef(onScan);
+  scanHandler.current = onScan;
   const mergedClassName = [buttonProps?.className, buttonClassName].filter(Boolean).join(' ');
   const scannerId = useMemo(() => `qr-reader-${Math.random().toString(36).slice(2)}`, []);
   const qrRef = useRef<InstanceType<typeof Html5Qrcode> | null>(null);
@@ -90,13 +96,23 @@ const QrScanPopover: React.FC<QrScanPopoverProps> = ({
   const resolvedPopupContainer = popupContainer ?? (typeof document !== 'undefined' ? document.body : null);
   const resolvedPopupZIndex = popupZIndex ?? 16000;
 
-  const handleSubmit = () => {
-    if (!value.trim()) return;
-    const parsed = parseQr(value);
-    onScan(parsed);
-    setValue('');
-    setOpen(false);
+  const acceptScan = async (raw: string) => {
+    if (!raw.trim() || scanPending.current) return;
+    scanPending.current = true;
+    setSubmitting(true);
+    setCameraError(null);
+    try {
+      await scanHandler.current(parseQr(raw));
+      setValue('');
+      setOpen(false);
+    } catch (error: any) {
+      setCameraError(error?.message || 'کد انتخاب نشد؛ دوباره بررسی کنید.');
+    } finally {
+      scanPending.current = false;
+      setSubmitting(false);
+    }
   };
+  const handleSubmit = () => { void acceptScan(value); };
 
   const stopScanner = async () => {
     if (!qrRef.current) return;
@@ -143,9 +159,7 @@ const QrScanPopover: React.FC<QrScanPopoverProps> = ({
           scanner,
           (decodedText) => {
             if (cancelled) return;
-            const parsed = parseQr(decodedText);
-            onScan(parsed);
-            setOpen(false);
+            void acceptScan(decodedText);
           }
         );
       } catch (err: any) {
@@ -160,19 +174,24 @@ const QrScanPopover: React.FC<QrScanPopoverProps> = ({
       window.clearTimeout(timer);
       stopScanner();
     };
-  }, [open, scannerId, onScan]);
+  }, [open, scannerId]);
 
   return (
-    <Popover
-      trigger="click"
+    <>
+    <Modal
+      title="اسکن QR کالا یا بسته"
       open={open}
-      onOpenChange={setOpen}
-      getPopupContainer={() => resolvedPopupContainer || document.body}
-      overlayStyle={{ zIndex: resolvedPopupZIndex }}
-      content={
-        <div className="w-72">
+      forceRender
+      onCancel={() => setOpen(false)}
+      footer={null}
+      width={520}
+      style={{maxWidth:'calc(100vw - 16px)',top:16}}
+      getContainer={() => resolvedPopupContainer || document.body}
+      zIndex={resolvedPopupZIndex}
+    >
+        <div style={{width:'100%'}}>
           <div className="rounded-lg overflow-hidden border border-gray-200 bg-black/90">
-            <div id={scannerId} className="w-full h-56" />
+            <div id={scannerId} style={{width:'100%',aspectRatio:'1 / 1',overflow:'hidden'}} />
           </div>
           {cameraError && (
             <div className="mt-2 text-xs text-red-500">{cameraError}</div>
@@ -185,16 +204,15 @@ const QrScanPopover: React.FC<QrScanPopoverProps> = ({
               onPressEnter={handleSubmit}
             />
             <div className="mt-2 flex justify-end">
-              <Button size="small" type="primary" onClick={handleSubmit}>تایید</Button>
+              <Button size="small" type="primary" loading={submitting} onClick={handleSubmit}>تایید</Button>
             </div>
           </div>
         </div>
-      }
-    >
-      <Button icon={<QrcodeOutlined />} {...buttonProps} className={mergedClassName}>
+    </Modal>
+      <Button icon={<QrcodeOutlined />} {...buttonProps} onClick={() => setOpen(true)} className={mergedClassName}>
         {label}
       </Button>
-    </Popover>
+    </>
   );
 };
 

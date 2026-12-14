@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+fail() {
+  printf 'RELEASE_ERROR=%s\n' "$*" >&2
+  exit 1
+}
+
+stage_status() {
+  printf 'RELEASE_STAGE=%s\n' "$1"
+}
+
+if (( $# < 1 || $# > 2 )); then
+  fail 'Provide the staging directory and optional deploy path'
+fi
+
+stage_status 'validate package'
+stage=$(realpath -e -- "$1")
+deploy_root=$(realpath -e -- "${2:-/var/www/erp-mehrbanoo}")
+dist="$stage/dist"
+manifest="$stage/dist.sha256"
+current="$deploy_root/current"
+database='supabase-db'
+
+[[ "$stage" != / && "$deploy_root" != / && -d "$dist" && -L "$current" ]] ||
+  fail 'Expected a staging directory and an existing release symlink'
+[[ -d "$deploy_root/releases" ]] || fail 'The deployment releases directory is missing'
+for file in "$manifest" "$stage/migration.sql" "$stage/preflight.sql" "$stage/preflight-installed.sql"; do
+  [[ -f "$file" && ! -L "$file" && -s "$file" ]] || fail 'The release bundle is missing a required artifact'
+done
+[[ ! -L "$dist" && -z "$(find "$dist" ! -type d ! -type f -print -quit)" ]] ||
+  fail 'The release files must not contain links or special files'
+
+verify_files() {
+  (
+    cd -- "$1"
+    find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | cmp -s -- - "$manifest"
+  )
+}
+
+verify_files "$dist" || fail 'Staged files differ from the approved CI manifest'
+
+stage_status 'lock and check database'
+exec 9>"$deploy_root/.release.lock"
+flock -w 15 9 || fail 'Another release is holding the deployment lock'
+previous=$(readlink -f -- "$current")
+[[ "$previous" == "$deploy_root/releases/"* && -d "$previous" ]] ||
+  fail 'The active release is outside the expected releases directory'
+
+psql_db() {
+  timeout 150s docker exec -i -e 'PGOPTIONS=-c lock_timeout=5000 -c statement_timeout=60000' \
+    "$database" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 "$@"
+}
+
+prerequisites=$(psql_db -At <<'SQL'
+SELECT to_regprocedure('public.invoice_inventory_atomic()') IS NOT NULL
+   AND to_regprocedure('public.invoice_stock_delta(uuid,uuid,uuid,numeric)') IS NOT NULL
+   AND to_regprocedure('public.stage_supply_unit_factor(text,text)') IS NOT NULL
+   AND to_regprocedure('public.submit_mobile_invoice(jsonb)') IS NOT NULL
+   AND to_regclass('public.mobile_invoice_requests') IS NOT NULL
+   AND EXISTS (
+     SELECT 1 FROM pg_trigger
+     WHERE tgrelid = 'public.purchase_invoices'::regclass
+       AND tgname = 'purchase_atomic_stock' AND tgenabled IN ('O', 'A')
+       AND tgfoid = to_regprocedure('public.invoice_inventory_atomic()')
+   );
+SQL
+)
+[[ "$prerequisites" == t ]] || fail 'The production purchase migration prerequisites are missing'
+
+stage_status 'backup and validate'
+backup_dir=$(
+  umask 077
+  mkdir -p -- "$HOME/backups"
+  mktemp -d "$HOME/backups/pre-2226-XXXXXX"
+)
+(
+  umask 077
+  timeout 150s docker exec "$database" pg_dump -U postgres -d postgres -Fc > "$backup_dir/database.dump"
+  test -s "$backup_dir/database.dump"
+  timeout 90s docker exec -i "$database" pg_restore --list < "$backup_dir/database.dump" > "$backup_dir/database.contents"
+  test -s "$backup_dir/database.contents"
+  timeout 90s docker exec -i "$database" pg_restore --file=/dev/null < "$backup_dir/database.dump"
+  printf '%s\n' "$previous" > "$backup_dir/previous-release.txt"
+  tar -C "$previous" -czf "$backup_dir/frontend.tar.gz" .
+  tar -tzf "$backup_dir/frontend.tar.gz" >/dev/null
+  (
+    cd -- "$backup_dir"
+    sha256sum database.dump frontend.tar.gz > backup.sha256
+  )
+)
+printf 'Verified database and frontend backup in %s\n' "$backup_dir"
+
+stage_status 'verify inactive copy'
+release_dir=$(mktemp -d "$deploy_root/releases/$(date -u +%Y%m%d%H%M%S)-2226-XXXXXX")
+cp -R -- "$dist/." "$release_dir"
+chmod -R u=rwX,go=rX "$release_dir"
+verify_files "$release_dir" || fail 'The inactive release differs from the approved CI manifest'
+
+migration_status() {
+  psql_db -Atc "SELECT to_regprocedure('public.check_purchase_bundle_location(uuid,uuid)') IS NOT NULL"
+}
+
+case "$(migration_status)" in
+  t)
+    stage_status 'test installed migration with rollback'
+    psql_db -f - < "$stage/preflight-installed.sql"
+    ;;
+  f)
+    stage_status 'test candidate migration with rollback'
+    psql_db -f - < "$stage/preflight.sql"
+    [[ "$(readlink -f -- "$current")" == "$previous" ]] || fail 'Another process changed the active release'
+    stage_status 'apply purchase migration if absent'
+    case "$(migration_status)" in
+      f) psql_db -f - < "$stage/migration.sql" ;;
+      t) printf 'The purchase migration was installed concurrently. Checking the installed schema.\n' ;;
+      *) fail 'Could not confirm purchase migration status' ;;
+    esac
+    [[ "$(migration_status)" == t ]] || fail 'The purchase migration is missing after the apply step'
+    stage_status 'test installed migration with rollback'
+    psql_db -f - < "$stage/preflight-installed.sql"
+    ;;
+  *) fail 'Could not confirm purchase migration status' ;;
+esac
+
+stage_status 'activate and verify release'
+[[ "$(readlink -f -- "$current")" == "$previous" ]] || fail 'Another process changed the active release'
+link_stage=$(mktemp -d "$deploy_root/.activate-XXXXXX")
+cleanup_link() {
+  rm -f -- "$link_stage/current"
+  rmdir -- "$link_stage"
+}
+trap cleanup_link EXIT
+
+ln -s -- "$release_dir" "$link_stage/current"
+mv -Tf -- "$link_stage/current" "$current"
+if [[ "$(readlink -f -- "$current")" != "$release_dir" ]] || ! verify_files "$current"; then
+  if [[ "$(readlink -f -- "$current")" == "$release_dir" ]]; then
+    ln -s -- "$previous" "$link_stage/current"
+    mv -Tf -- "$link_stage/current" "$current"
+  fi
+  fail 'Active release hashes differ from the approved CI manifest'
+fi
+
+printf 'RELEASE_PATH=%s\n' "$release_dir"

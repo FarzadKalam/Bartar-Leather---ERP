@@ -8,6 +8,7 @@ import "./App.css";
 const Login = lazy(() => import("./pages/Login"));
 const InquiryForm = lazy(() => import("./pages/InquiryForm"));
 const AuthenticatedApp = lazy(() => import("./AuthenticatedApp"));
+const WorkerPortal = lazy(() => import("./pages/WorkerPortal"));
 
 const FullScreenLoader = () => (
   <div className="min-h-screen bg-gray-100 flex items-center justify-center">
@@ -60,6 +61,7 @@ function App() {
             <Routes>
               <Route path="/login" element={<Login />} />
               <Route path="/inquiry/*" element={<InquiryForm />} />
+              <Route path="/work" element={<WorkerPortal />} />
               <Route path="/*" element={<AuthenticatedApp />} />
             </Routes>
           </Suspense>

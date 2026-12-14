@@ -61,7 +61,7 @@ export async function saveReceiptDrafts(command: Command) {
     }
     doc.lines.push({ ...move, unit });
   }
-  if (!documents.size) throw new Error('ردیف دارای مقدار مثبت برای ارسال وجود ندارد. برای فرم قبلی از تأیید سوابق استفاده کنید.');
+  if (!documents.size) throw new Error('مقدار تحویل این فرم صفر است. بخش ماده یا قطعه را باز کنید و بستهٔ مبدأ و مقدار واقعی تحویل این نوبت را وارد کنید؛ مقدار مورد نیاز سفارش به‌تنهایی ردیف تحویل ایجاد نمی‌کند.');
   const { error } = await supabase.rpc('save_production_receipt_drafts', { documents: [...documents.values()] });
   if (error) throw receiptError(error);
   window.dispatchEvent(new Event(receiptChangedEvent));

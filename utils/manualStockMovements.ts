@@ -40,6 +40,12 @@ const toNullableString = (value: unknown) => {
 
 const toPositiveNumber = (value: unknown) => Math.abs(parseFloat(String(value ?? '')) || 0);
 
+type BundleTarget = Pick<ManualStockMovement, 'voucherType' | 'bundleId' | 'toShelfId'> & { qtyMain?: number };
+
+const requiresSingleShelf = (movement: BundleTarget) =>
+  movement.voucherType === 'incoming' ||
+  (movement.voucherType === STOCK_ADJUSTMENT_TYPE && movement.qtyMain !== 0);
+
 /** قفسه‌هایی که یک بسته با موجودی مثبت در آن‌ها نگهداری می‌شود. */
 export const getActiveBundleShelfLocations = async (
   supabase: SupabaseClient,
@@ -71,15 +77,15 @@ export const getActiveBundleShelfLocations = async (
  */
 export const assertIncomingBundleShelf = async (
   supabase: SupabaseClient,
-  movement: Pick<ManualStockMovement, 'voucherType' | 'bundleId' | 'toShelfId'>
+  movement: BundleTarget
 ) => {
-  if (movement.voucherType !== 'incoming' || !movement.bundleId || !movement.toShelfId) return;
+  if (!requiresSingleShelf(movement) || !movement.bundleId || !movement.toShelfId) return;
 
   const locations = await getActiveBundleShelfLocations(supabase, movement.bundleId);
   if (locations.length === 0) return;
 
   const targetShelfId = String(movement.toShelfId);
-  if (locations.some((location) => location.shelfId === targetShelfId)) return;
+  if (locations.every((location) => location.shelfId === targetShelfId)) return;
 
   throw new Error(
     'این بسته هم‌اکنون در قفسه دیگری موجود است. برای تغییر محل بسته، حواله «جابجایی» ثبت کنید.'
@@ -89,11 +95,11 @@ export const assertIncomingBundleShelf = async (
 /** اعتبارسنجی دسته‌ای برای جدول‌های ورود/خروج که چند حواله را هم‌زمان ثبت می‌کنند. */
 export const assertIncomingBundleShelves = async (
   supabase: SupabaseClient,
-  movements: Array<Pick<ManualStockMovement, 'voucherType' | 'bundleId' | 'toShelfId'>>
+  movements: Array<BundleTarget>
 ) => {
   const targetsByBundle = new Map<string, Set<string>>();
   movements.forEach((movement) => {
-    if (movement.voucherType !== 'incoming' || !movement.bundleId || !movement.toShelfId) return;
+    if (!requiresSingleShelf(movement) || !movement.bundleId || !movement.toShelfId) return;
     const bundleId = String(movement.bundleId);
     if (!targetsByBundle.has(bundleId)) targetsByBundle.set(bundleId, new Set());
     targetsByBundle.get(bundleId)!.add(String(movement.toShelfId));

@@ -15,6 +15,7 @@ export interface PlannedTransfer {
   perItem: number;
   bomGroup?: string;
   bomIntermediate?: boolean;
+  cuttingConsumption?: import('./cuttingConsumption').CuttingConsumption;
   routeCode?: string;
   modeOverride?: 'bulk' | 'piece';
   stateOverride?: string;

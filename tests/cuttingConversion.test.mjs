@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {receiptDatabase} from './fixtures/productionReceiptDatabase.mjs';
+import {cuttingPreview} from './fixtures/cuttingPreview.mjs';
+import {installWorkerPortal} from './fixtures/workerPreview.mjs';
+import {createRequire} from 'node:module';
+const {planProductionReturn}=createRequire(import.meta.url)('../.tmp-tests/utils/productionReturn.js');
+process.on('uncaughtException',e=>{console.error(e.message,e.where||'');process.exit(1);});
+const f=await receiptDatabase();const {db,ids,user,list,action}=f;
+try {
+ await db.exec('alter table products add column product_type text,add column sub_unit text,add column grid_materials jsonb;');
+ await installWorkerPortal(db);
+ for(const n of ['20261125_production_output_variants','20261126_production_output_unit_scope','20261201_cutting_conversion'])
+  await db.exec(await readFile(new URL('../migrations/'+n+'.sql',import.meta.url),'utf8'));
+ const c=await cuttingPreview(f),pack=randomUUID(),shelf=randomUUID(),parent=randomUUID(),finish=randomUUID();
+ await db.query('update products set stock=2000000,sub_stock=2000000 where id=$1',[ids.product]);
+ await db.query("insert into shelves(id,name) values($1,'بسته‌بندی'),($2,'محصول نهایی')",[shelf,finish]);
+ await db.query("insert into tasks(id,name,related_production_order,production_shelf_id,assignee_id,assignee_type) values($1,'بسته‌بندی',$2,$3,$4,'user')",[pack,ids.order,shelf,ids.sender]);
+ await db.query("insert into products(id,name,main_unit,catalog_role,product_type) values($1,'بایگان','عدد','parent','semi')",[parent]);
+ const routes=[{id:randomUUID(),from:'laser',to:'pack',material:'["leather","ch1"]',state:'CH1',perItem:2,unit:'عدد',mode:'piece'},
+ {id:randomUUID(),from:'laser',to:'pack',material:'["leather","ch2"]',state:'CH2',perItem:12,unit:'عدد',mode:'piece'}];
+ const stages=(await db.query('select production_stages_draft s from production_orders where id=$1',[ids.order])).rows[0].s;
+ stages[1].materialRoutes=routes;stages.push({id:'pack',name:'بسته‌بندی',materialRoutes:[{id:randomUUID(),from:'pack',to:'finished-shelf',perItem:1,unit:'عدد',state:'بایگان'}]});
+ const materials=[{key:'leather',header:{selected_product_id:ids.product},pieces:[{key:'ch1',name:'CH1',quantity:2,main_unit:'میلیمتر مربع',final_usage:45938},{key:'ch2',name:'CH2',quantity:12,main_unit:'میلیمتر مربع',final_usage:74160}]}];
+ await db.query('update production_orders set quantity=7,grid_materials=$1,production_stages_draft=$2 where id=$3',[JSON.stringify(materials),JSON.stringify(stages),ids.order]);
+ const rawStock=async()=>Number((await db.query('select sum(stock) s from product_inventory where product_id=$1',[ids.product])).rows[0].s);
+ const store=randomUUID();
+ await db.query("insert into shelves(id,name) values($1,'انبار خام')",[store]);
+ await db.query('update product_inventory set stock=0 where product_id=$1',[ids.product]);
+ await db.query('update product_bundles set shelf_id=$1 where id=$2',[store,ids.bundle]);
+ await db.query('update product_inventory set shelf_id=$1,stock=2000000 where product_id=$2',[store,ids.product]);
+ await f.save([{request_key:randomUUID(),order_id:ids.order,destination_task_id:ids.task,target_shelf_id:ids.source,lines:[{product_id:ids.product,source_shelf_id:store,source_bundle_id:ids.bundle,unit:'میلیمتر مربع',quantity:2000000,new_bundle:true}]}]);
+ let opening=(await list())[0];await action(opening.id,opening.revision,'send');opening=(await list())[0];
+ await action(opening.id,opening.revision,'receive',Object.fromEntries(opening.lines.map(l=>[l.id,l.sent])));
+ const cutBundle=(await db.query('select bundle_id from product_inventory where product_id=$1 and shelf_id=$2 and stock>0',[ids.product,ids.source])).rows[0].bundle_id;
+ const cmd={order_id:ids.order,route_id:c.route.id,source_task_id:ids.task,destination_task_id:c.destination.id,request_key:randomUUID(),rows:[{code:'OL1',quantity:7,bundle_id:cutBundle},{code:'OL2',quantity:42,bundle_id:cutBundle}]};
+ await db.query('select save_cutting_receipt($1)',[JSON.stringify(cmd)]);
+ assert.equal(await rawStock(),2000000,'draft does not consume raw material');
+ let r=(await list()).find(x=>x.status==='draft');
+ await user(ids.other);await assert.rejects(action(r.id,r.revision,'send'),/مسئول/);await user(ids.sender);
+ assert.equal(await rawStock(),2000000);
+ await db.exec(`create function fail_wip() returns trigger language plpgsql as $$begin if NEW.product_id<>'${ids.product}'::uuid then raise exception 'test WIP failure';end if;return NEW;end$$;
+ create trigger fail_wip before insert on product_inventory for each row execute function fail_wip();`);
+ await assert.rejects(action(r.id,r.revision,'send'),/test WIP failure/);
+ assert.equal(await rawStock(),2000000,'failure creating pieces rolls back raw consumption');
+ assert.equal((await db.query('select count(*)::int n from production_cutting_conversions')).rows[0].n,0);
+ await db.exec('drop trigger fail_wip on product_inventory;drop function fail_wip()');
+ await db.query('update product_inventory set stock=1 where product_id=$1',[ids.product]);
+ await assert.rejects(action(r.id,r.revision,'send'),/کافی/);
+ await db.query('update product_inventory set stock=2000000 where product_id=$1',[ids.product]);
+ const sendKey=randomUUID();await action(r.id,r.revision,'send',{},'',sendKey);await action(r.id,r.revision,'send',{},'',sendKey);
+ assert.equal(await rawStock(),1497498,'OL area plus waste consumed exactly once, ignoring temporary CH basis');
+ assert.equal((await db.query('select count(*)::int n from production_cutting_conversions')).rows[0].n,2);
+ await assert.rejects(db.query('update production_orders set quantity=8 where id=$1',[ids.order]),/قابل تغییر نیست/);
+ const wip=(await db.query('select id from products where production_wip_order_id=$1',[ids.order])).rows[0].id;
+ assert.notEqual(wip,ids.product);
+ await user(ids.receiver);r=(await list()).find(x=>x.id===r.id);
+ await action(r.id,r.revision,'receive',{[r.lines[0].id]:1});r=(await list()).find(x=>x.id===r.id);
+ assert.equal(r.status,'partial');assert.equal(await rawStock(),1497498);
+ await assert.rejects(db.query('select production_return_history($1)',[ids.order]),/انتظار دریافت/);
+ await action(r.id,r.revision,'receive',Object.fromEntries(r.lines.map(l=>[l.id,Number(l.sent)-Number(l.received)])));
+ assert.equal(await rawStock(),1497498,'receipt does not consume leather again');
+ for(const route of routes){
+  await db.query('select submit_worker_output($1)',[JSON.stringify({task_id:c.destination.id,rows:[{route_id:route.id,quantity:route.perItem*7}],request_key:randomUUID()})]);
+  r=(await list()).find(x=>x.status==='sent');await user(ids.sender);r=(await list()).find(x=>x.id===r.id);
+  await action(r.id,r.revision,'receive',Object.fromEntries(r.lines.map(l=>[l.id,l.sent])));await user(ids.receiver);
+ }
+ assert.equal(await rawStock(),1497498,'laser transfer only moves WIP');
+ await db.exec('BEGIN; SAVEPOINT return_check');
+ await user(ids.admin);
+ await db.query("update production_orders set status='in_progress' where id=$1",[ids.order]);
+ const logs=(await db.query('select production_return_history($1) d',[ids.order])).rows[0].d;
+ const initial=(await db.query('select production_moves m from production_orders where id=$1',[ids.order])).rows[0].m;
+ const moves=planProductionReturn(initial||[],logs);
+ assert.equal(moves.find(m=>m.product_id===ids.product).quantity,1497498);
+ assert.ok(Math.abs(moves.filter(m=>m.product_id===wip).reduce((s,m)=>s+m.quantity,0)-502502)<1e-8);
+ assert.ok(moves.filter(m=>m.product_id===wip).every(m=>m.to_shelf_id===ids.source));
+ const returnRevision=(await db.query('select production_revision r from production_orders where id=$1',[ids.order])).rows[0].r;
+ const ret={kind:'return',orders:[{id:ids.order,revision:returnRevision,patch:{production_moves:null}}],
+  moves:moves.map(m=>({product_id:m.product_id,source_shelf_id:m.from_shelf_id,target_shelf_id:m.to_shelf_id,source_bundle_id:m.bundle_id,target_bundle_id:m.target_bundle_id,quantity:m.quantity,new_bundle:false})),
+  transfers:moves.map(m=>({transfer_type:'production',production_order_id:ids.order,product_id:m.product_id,delivered_qty:m.quantity,required_qty:m.quantity,from_shelf_id:m.from_shelf_id,to_shelf_id:m.to_shelf_id,source_bundle_id:m.bundle_id,target_bundle_id:m.target_bundle_id,bundle_id:m.target_bundle_id})),factors:{[ids.product]:0,[wip]:0}};
+ await db.query('select commit_production_operation($1)',[JSON.stringify(ret)]);
+ assert.equal(await rawStock(),1497498,'return does not restore consumed leather');
+ assert.ok(Math.abs(Number((await db.query('select sum(stock) s from product_inventory where product_id=$1 and shelf_id=$2',[wip,ids.source])).rows[0].s)-502502)<1e-8);
+ await db.exec('ROLLBACK TO SAVEPOINT return_check; COMMIT');await user(ids.receiver);
+ const revision=(await db.query('select production_revision r from production_orders where id=$1',[ids.order])).rows[0].r;
+ const done={order_id:ids.order,parent_id:parent,shelf_id:finish,product_type:'semi',request_key:randomUUID(),revision,factors:{[ids.product]:1,[parent]:1}};
+ await db.query('select complete_production_variant($1)',[JSON.stringify(done)]);
+ await db.query('select complete_production_variant($1)',[JSON.stringify(done)]);
+ assert.equal(await rawStock(),1497498,'completion/retry do not consume raw leather twice');
+ assert.ok(Math.abs(Number((await db.query('select coalesce(sum(stock),0) s from product_inventory where product_id=$1',[wip])).rows[0].s))<1e-8);
+ assert.equal(Number((await db.query('select sum(stock) s from product_inventory where shelf_id=$1',[finish])).rows[0].s),7);
+ console.log('PASS OL consumption, independent WIP, laser receipt/send, completion, idempotent replay.');
+}finally{await db.close();}

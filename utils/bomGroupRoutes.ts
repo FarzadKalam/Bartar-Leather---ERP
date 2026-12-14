@@ -56,9 +56,20 @@ export function refreshBomRoutes(routes:PlannedTransfer[], groups:BomRouteGroup[
   return routes.flatMap(r=>{
     if (!r.bomGroup) return [r];
     if (r.bomIntermediate) return items.has(r.bomGroup) ? [r] : [];
-    const item=items.get(r.material);
+    let item=items.get(r.material);
+    if (!item) {
+      // A move preserves the piece identity; only its material group changes.
+      let ref: unknown;
+      try { ref=JSON.parse(r.material); } catch { ref=null; }
+      if (Array.isArray(ref) && ref.length===2) {
+        const pieceId=ref[1];
+        const matches=groups.flatMap(g=>g.pieces).filter(p=>JSON.parse(p.key)[1]===pieceId);
+        if (matches.length===1) item=matches[0];
+      }
+    }
     if (!item) return [];
-    return [{...r,state:r.stateOverride || item.name, materialName:item.materialName, perItem:item.quantity,unit:item.unit,mode:r.modeOverride || defaultTransferMode(item.unit)}];
+    const ref=JSON.parse(item.key);
+    return [{...r,material:item.key,bomGroup:JSON.stringify([ref[0]]),state:r.stateOverride || item.name, materialName:item.materialName, perItem:item.quantity,unit:item.unit,mode:r.modeOverride || defaultTransferMode(item.unit)}];
   });
 }
 
@@ -103,6 +114,25 @@ export function snapshotBomStages(stages:PlanStage[], materials:any[]) {
   return attachRoutes(stages,refreshBomRoutes(routes,bomRouteGroups(materials)));
 }
 
+/** Update moved piece references without deleting or recalculating historical routes. */
+export function remapMovedBomRoutes(stages:PlanStage[], materials:any[]) {
+  const locations=new Map<string,string[]>();
+  for (const group of materials || []) for (const piece of group.pieces || []) {
+    const key=String(piece.key || '');
+    if (!key) continue;
+    locations.set(key,[...(locations.get(key) || []),String(group.key)]);
+  }
+  return stages.map(stage=>({...stage,materialRoutes:(stage.materialRoutes || []).map(route=>{
+    let ref:unknown;
+    try {ref=JSON.parse(route.material);} catch {return route;}
+    if (!Array.isArray(ref) || ref.length!==2) return route;
+    const candidates=locations.get(String(ref[1])) || [];
+    if (candidates.length!==1 || candidates[0]===ref[0]) return route;
+    return {...route,material:JSON.stringify([candidates[0],ref[1]]),
+      ...(route.bomGroup?{bomGroup:JSON.stringify([candidates[0]])}:{})};
+  })}));
+}
+
 export function connectBomGroup(routes:PlannedTransfer[], group:BomRouteGroup, receiving:string, pairs: Record<string,StationPair>, intermediate?:IntermediateOutput) {
   if (group.issue) throw new Error(group.issue);
   const signature=(material:string,from:string,to:string)=>JSON.stringify([material,from,to]);
@@ -143,6 +173,7 @@ export function connectBomGroup(routes:PlannedTransfer[], group:BomRouteGroup, r
     linked.push({id:prior?.id || crypto.randomUUID(),from:receiving,to:intermediate.to,
       material:group.raw.key + ':intermediate',materialName:group.raw.name,state:intermediate.name.trim(),
       mode:'piece',unit:'عدد',perItem:intermediate.quantity,bomGroup:group.raw.key,bomIntermediate:true,
+      ...(prior?.cuttingConsumption ? {cuttingConsumption:prior.cuttingConsumption} : {}),
       ...(prior?.routeCode ? {routeCode:prior.routeCode} : {})});
   }
   return [...routes.filter(r=>r.bomGroup!==group.raw.key && !replaced.has(r.id)),...linked];

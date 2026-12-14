@@ -1,3 +1,5 @@
+import {resolveQrProduct} from '../utils/qrProduct';
+import {resolveQrOption} from '../utils/qrSelection';
 import ResizableTable from './ResizableTable';
 import React, { useEffect, useState } from 'react';
 import { App, Table, Button, Space, Empty, Typography, Spin, Select, Tooltip } from 'antd';
@@ -1142,6 +1144,17 @@ const EditableTable: React.FC<EditableTableProps> = ({
           payload = Array.from(dedupedMap.values());
         }
 
+        // Validate changed positive balances before deleting or upserting any row.
+        const changedTargets = payload.filter((row: any) =>
+          row.bundle_id && row.stock > 0 && !data.some((old: any) =>
+            old.bundle_id === row.bundle_id && old.shelf_id === row.shelf_id &&
+            old.product_id === row.product_id && Number(old.stock) === row.stock
+          )
+        );
+        await assertIncomingBundleShelves(supabase as any, changedTargets.map((row: any) => ({
+          voucherType: 'incoming', bundleId: row.bundle_id, toShelfId: row.shelf_id,
+        })));
+
         const { removedRows, deletedRows } = partitionRemovedInventoryRows({
           previousRows: data,
           nextRows: normalizedInputRows as any,
@@ -1486,35 +1499,11 @@ const EditableTable: React.FC<EditableTableProps> = ({
   };
 
 
-  const handleQrScanForRow = async (rowIndex: number, rowKey: string, scan: { raw: string; moduleId?: string; recordId?: string }) => {
-    try {
-      if (scan.recordId && scan.moduleId === 'products') {
-        const { data: product, error } = await supabase
-          .from('products')
-          .select('*')
-          .eq('id', scan.recordId)
-          .single();
-        if (!error && product) {
-          applySelectedProduct(rowIndex, rowKey, product);
-        }
-        return;
-      }
-
-      const raw = scan.raw?.trim();
-      if (!raw) return;
-      const { data: products, error } = await supabase
-        .from('products')
-        .select('*')
-        .or(`system_code.eq.${raw},manual_code.eq.${raw},name.eq.${raw}`)
-        .limit(1);
-      if (!error && products && products.length > 0) {
-        applySelectedProduct(rowIndex, rowKey, products[0]);
-      }
-    } catch (err) {
-      console.error(err);
-    }
+  const handleQrScanForRow = async (rowIndex: number, rowKey: string, scan: {raw:string;moduleId?:string;recordId?:string}) => {
+    const product = await resolveQrProduct(scan);
+    if(product.catalog_role==='parent')throw new Error('محصول مادر قابل انتخاب نیست؛ متغیر کالا را اسکن کنید.');
+    applySelectedProduct(rowIndex,rowKey,product);
   };
-
   const selectionColumns = isProductionOrder && isBomItemBlock
     ? [
         {
@@ -1580,7 +1569,7 @@ const EditableTable: React.FC<EditableTableProps> = ({
                   styles={{ popup: { root: getSelectPopupRootStyle(300) } }}
                 />
                 <QrScanPopover
-                  label=""
+                  label="اسکن QR ماده یا کالا"
                   buttonClassName="shrink-0"
                   onScan={(scan) => handleQrScanForRow(index, rowKey, scan)}
                   buttonProps={{ type: 'text', size: 'small' }}
@@ -1629,7 +1618,7 @@ const EditableTable: React.FC<EditableTableProps> = ({
                   styles={{ popup: { root: getSelectPopupRootStyle(260) } }}
                 />
                 <QrScanPopover
-                  label=""
+                  label="اسکن QR ماده یا کالا"
                   buttonClassName="shrink-0"
                   buttonProps={{ type: 'default', shape: 'circle', size: 'small' }}
                   onScan={({ moduleId: scannedModule, recordId }) => {
@@ -1785,6 +1774,11 @@ const EditableTable: React.FC<EditableTableProps> = ({
                   recordId={recordId}
                 />
             </div>
+            {isEditing && !fieldConfig.readonly && col.type===FieldType.RELATION && ['products','product_bundles','shelves'].includes(col.relationConfig?.targetModule) && <QrScanPopover label="اسکن" buttonProps={{size:'small'}} onScan={async scan=>{
+              const target=col.relationConfig.targetModule;
+              const id=target==='products'?(await resolveQrProduct(scan)).id:resolveQrOption(scan,target,options||[]);
+              await handleRelationChange(index,col.key,id,col.relationConfig);
+            }}/>}
             {col.type === FieldType.PERCENTAGE_OR_AMOUNT && typeKey && (
               <Button
                 size="small"

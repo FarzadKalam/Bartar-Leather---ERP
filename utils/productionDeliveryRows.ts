@@ -138,6 +138,16 @@ export const applyDeliveryRowFieldUpdate = <T extends Record<string, any>>(
   const effectiveType = resolveDeliveryType(group);
 
   const changedPieceDimensions = effectiveType === 'piece' && (field === 'length' || field === 'width' || field === 'quantity');
+  if (field === 'subQuantity') {
+    const converted = computeConvertedSubQuantity({
+      mainQuantity: nextValue,
+      mainUnit: updatedRow.subUnit,
+      subUnit: updatedRow.mainUnit,
+      conversionWidthMm: updatedRow.conversionWidthMm,
+      productWidthMm: group?.productWidthMm,
+    });
+    if (converted !== null) updatedRow.mainQuantity = converted;
+  }
   if (changedPieceDimensions) {
     updatedRow.mainQuantity = calculatePieceQuantity(updatedRow.length, updatedRow.width, updatedRow.quantity);
   }

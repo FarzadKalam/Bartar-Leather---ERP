@@ -1,7 +1,9 @@
 import ResizableTable from '../components/ResizableTable';
+import SmartForm from '../components/SmartForm';
+import { toUnitQuantityNumber } from '../utils/unitQuantityConversion';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { App, Badge, Button, Card, Empty, Input, Select, Spin, Tag } from 'antd';
+import { App, Badge, Button, Card, Empty, Input, InputNumber, Select, Spin, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { LeftOutlined, PlusOutlined, ReloadOutlined, RightOutlined, SaveOutlined } from '@ant-design/icons';
 import GridTable from '../components/GridTable';
@@ -251,11 +253,12 @@ const ProductionGroupOrderWizard: React.FC = () => {
   const [isSavingRows, setIsSavingRows] = useState(false);
   const [isSavingQuantities, setIsSavingQuantities] = useState(false);
   const [isStartingGroup, setIsStartingGroup] = useState(false);
-  const [canEditGroup, setCanEditGroup] = useState(true);
+  const [canEditGroup, setCanEditGroup] = useState(false);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
 
   const [groupId, setGroupId] = useState<string | null>(routeGroupId || null);
   const [groupName, setGroupName] = useState('');
+  const [newOrderOpen, setNewOrderOpen] = useState(false);
   const [groupStatus, setGroupStatus] = useState<string>('pending');
 
   const [availableOrders, setAvailableOrders] = useState<ProductionOrderRecord[]>([]);
@@ -465,6 +468,11 @@ const ProductionGroupOrderWizard: React.FC = () => {
         return;
       }
       setCurrentUserId(user.id);
+      if (new URLSearchParams(location.search).get('companion') === '1') {
+        const {data,error}=await supabase.rpc('can_place_production_order');
+        setCanEditGroup(!error && data === true);
+        return;
+      }
       const { data: profile } = await supabase.from('profiles').select('role_id').eq('id', user.id).maybeSingle();
       if (!profile?.role_id) {
         setCanEditGroup(true);
@@ -476,7 +484,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
       const groupEdit = perms?.production_group_orders?.edit !== false;
       setCanEditGroup(orderEdit && groupEdit);
     } catch {
-      setCanEditGroup(true);
+      setCanEditGroup(false);
     }
   }, []);
 
@@ -1027,8 +1035,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
           setGroupName(String(groupRow.name || ''));
           setGroupStatus(String(groupRow.status || 'pending'));
           setSelectedOrderIds(ids);
-          await loadSelectableOrders(ids);
-          await loadSelectedOrders(ids, true);
+          await Promise.all([loadSelectableOrders(ids), loadSelectedOrders(ids, true)]);
           setCurrentStep(groupRow.status === 'in_progress' || groupRow.status === 'completed' ? 4 : 0);
         } else {
           const preselected = (locationState?.selectedOrderIds || []).map((item) => String(item)).filter(Boolean);
@@ -1111,6 +1118,17 @@ const ProductionGroupOrderWizard: React.FC = () => {
     const ids = [...selectedOrderIds];
     await Promise.all([loadSelectableOrders(ids), loadSelectedOrders(ids, true)]);
   }, [loadSelectableOrders, loadSelectedOrders, selectedOrderIds]);
+
+  useEffect(() => {
+    if (!initialized) return;
+    // Receipt completion also changes the order status. Refresh its parent card
+    // without resetting unsaved material/quantity edits in the wizard.
+    const refreshReceiptStatus = () => {
+      void loadSelectedOrders(selectedOrderIds, false).catch(() => msg.error('تازه‌سازی وضعیت سفارش انجام نشد؛ دوباره تلاش کنید.'));
+    };
+    window.addEventListener('production-receipts-changed', refreshReceiptStatus);
+    return () => window.removeEventListener('production-receipts-changed', refreshReceiptStatus);
+  }, [initialized, loadSelectedOrders, selectedOrderIds, msg]);
 
   const syncOrdersWithGroup = useCallback(async (targetGroupId: string, orderIds: string[]) => {
     const normalizedIds = Array.from(new Set(orderIds.map((item) => String(item)).filter(Boolean)));
@@ -1195,7 +1213,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
       await refreshAll();
 
       if (!groupId) {
-        navigate(`/production_group_orders/${targetGroupId}`, { replace: true });
+        navigate(`/production_group_orders/${targetGroupId}${new URLSearchParams(location.search).get('companion') === '1' ? '?companion=1' : ''}`, { replace: true });
       }
       msg.success('تنظیمات سفارش گروهی ذخیره شد.');
       return true;
@@ -2597,6 +2615,17 @@ const ProductionGroupOrderWizard: React.FC = () => {
 
   const renderSetupStep = () => (
     <div className="h-full min-h-0 flex flex-col gap-4">
+      {canEditGroup && groupStatus !== 'completed' && <Card className="rounded-2xl">
+        <Button block type="primary" icon={<PlusOutlined />} onClick={() => setNewOrderOpen(true)}>ساخت سفارش تازه: انتخاب شناسنامه و تعداد</Button>
+        <p className="text-sm mt-3 mb-0">برای سفارش جدید، شناسنامه و تعداد محصول را مشخص کنید. سفارش ذخیره‌شده خودکار به فهرست انتخاب‌شده اضافه می‌شود؛ سپس مرحله اول را ذخیره کنید.</p>
+      </Card>}
+      {newOrderOpen && <SmartForm module={MODULES.production_orders} visible onCancel={() => setNewOrderOpen(false)}
+        title="سفارش جدید از شناسنامه" onCreated={(record) => {
+          const ids = [...new Set([...selectedOrderIds, String(record.id)])];
+          setSelectedOrderIds(ids);
+          if (!groupName.trim()) setGroupName(String(record.name || 'سفارش تولید'));
+          void loadSelectableOrders(ids);
+        }} />}
       <Card className="rounded-2xl">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div>
@@ -2665,6 +2694,16 @@ const ProductionGroupOrderWizard: React.FC = () => {
 
   const renderMaterialsStep = () => (
     <div className="space-y-4">
+      {new URLSearchParams(location.search).get('companion') === '1' && <section className="worker-card" aria-label="تعداد تولید سفارش‌ها">
+        <h2>چند محصول تولید می‌کنید؟</h2>
+        {selectedOrderRows.map(order => <label key={order.id} className="worker-line" style={{display:'grid',gap:8}}>
+          {order.name} {order.system_code}
+          <InputNumber aria-label={`تعداد تولید ${order.name}`} inputMode="numeric" parser={toUnitQuantityNumber} min={1} precision={0} value={orderQuantityMap[order.id] ?? order.quantity}
+            disabled={!canEditGroup || groupStatus === 'completed'} style={{width:'100%'}}
+            onChange={value => syncGroupOrderQuantityState(order.id,Number(value || 0))}/>
+        </label>)}
+        <Button block type="primary" loading={isSavingQuantities} disabled={!canEditGroup || groupStatus === 'completed'} onClick={()=>void handleSaveQuantities()}>ذخیره تعداد تولید</Button>
+      </section>}
       <div className="rounded-xl border border-[#d6e5db] bg-[#f7fbf8] px-4 py-3 text-sm text-[#17372a]">
         انتخاب کنید که برای هر دسته بندی، از چه محصولی استفاده شود؟
         <div className="text-xs text-[#1f4534] mt-1">برای ثبت تغییرات ردیف باز، از میانبر Ctrl+Enter استفاده کنید.</div>
@@ -3258,6 +3297,18 @@ const ProductionGroupOrderWizard: React.FC = () => {
       <div className="bg-white dark:bg-[#1a1a1a] rounded-[2rem] shadow-sm border border-gray-200 dark:border-gray-800 p-3 md:p-4 flex-1 overflow-auto">
         {renderStepContent()}
       </div>
+
+      <details className="rounded-xl border border-green-200 bg-white p-3" dir="rtl">
+        <summary className="cursor-pointer font-semibold">راهنمای این مرحله — برای توضیح بزنید</summary>
+        <p className="mt-3 leading-8">{[
+          'عنوان گروه را بنویسید، سفارش‌های تولید موردنظر را انتخاب کنید و ذخیره مرحله اول را بزنید. تا ذخیره گروه انجام نشود مراحل بعد باز نمی‌شوند.',
+          'ابتدا تعداد محصول نهایی را وارد و ذخیره کنید. گروه ماده را باز کنید و ویرایش را بزنید؛ با دکمه اسکن QR ماده یا کالا، جنس را انتخاب کنید. سپس تغییرات مواد را ذخیره کنید.',
+          'مسیر مراحل، مسئول هر مرحله و تعداد تولید را بررسی کنید. تعداد محصول نهایی با تعداد قطعات داخل هر محصول متفاوت است.',
+          'فرم تحویل جدید بسازید. بسته برداشت را اسکن و مقدار واقعی تحویل را وارد کنید. پیش‌نویس موجودی را تغییر نمی‌دهد؛ ارسال توسط تحویل‌دهنده و دریافت توسط تحویل‌گیرنده تأیید می‌شود.',
+          'پیشرفت و رسیدهای مراحل را بررسی کنید. پس از تأیید دریافت خروجی هر مرحله، کار به مسئول مرحله بعد می‌رسد.'
+        ][currentStep]}</p>
+        {!canEditGroup && <p>این حساب اجازه ویرایش سفارش را ندارد؛ ثبت سفارش فقط برای مدیر یا مسئول تولید فعال است.</p>}
+      </details>
 
       <div className="flex items-center justify-between shrink-0">
         <Button

@@ -123,6 +123,10 @@ const ResizableTable = <RecordType extends object = any>({ resizableKey, columns
     const width = widths[resizeKey] || (Number(column.width) > 0 ? Number(column.width) : undefined);
     return {
       ...column,
+      onCell: (record: any, rowIndex: number) => ({
+        ...(column.onCell ? column.onCell(record, rowIndex) : {}),
+        'data-mobile-label': typeof column.title === 'string' ? column.title : '',
+      }),
       ...(width ? { width } : {}),
       ...(Array.isArray(column.children) ? { children: resizeColumns(column.children, resizeKey) } : {}),
       ...(!Array.isArray(column.children) ? {

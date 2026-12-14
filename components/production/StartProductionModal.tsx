@@ -1,3 +1,4 @@
+import {resolveQrOption} from '../../utils/qrSelection';
 import './deliveryModal.css';
 import ResizableTable from '../ResizableTable';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -776,7 +777,7 @@ const StartProductionModal: React.FC<StartProductionModalProps> = ({
                       </Drawer>
 
                     <div className="w-full min-w-0 rounded-lg border border-gray-200 bg-gray-50 p-3 space-y-3">
-                      <div className="text-xs font-semibold text-[#17372a]">قطعات تحویل شده</div>
+                      <div className="text-xs font-semibold text-[#17372a]">{group.categoryLabel === 'چرم' && resolveDeliveryType(group) === 'bulk' ? 'تحویل چرم خام از انبار' : 'قطعات تحویل شده'}</div>
                       <div className="text-xs text-gray-600 flex flex-col sm:flex-row gap-4">
                         <span>
                           جمع مصرف مورد نیاز هر تولید: <span className="font-medium">{formatQty(group.totalPerItemUsage)}</span>
@@ -806,6 +807,10 @@ const StartProductionModal: React.FC<StartProductionModalProps> = ({
                         <div className="text-xs font-medium text-[#17372a]">
                           از محصول "{group.selectedProductName || '-'}" برای سفارش تولید "{orderName || '-'}" چه مقدار تحویل می دهید؟
                         </div>
+                        {group.categoryLabel === 'چرم' && <p className="text-sm text-[#17372a]">
+                          مقدار واقعی چرم خام را وارد کنید؛ نیازی به تفکیک قطعات شناسنامه نیست. برای برداشت از هر بسته یک ردیف کافی است.
+                          مقدار تحویل می‌تواند کمتر یا بیشتر از نیاز سفارش باشد. تحویل به معنی مصرف نیست؛ مصرف هنگام ثبت برش الگوها محاسبه می‌شود.
+                        </p>}
 
                         <div className="flex items-center justify-between flex-wrap gap-2">
                           <div className="flex items-center gap-2 flex-wrap">
@@ -1225,7 +1230,7 @@ const StartProductionModal: React.FC<StartProductionModalProps> = ({
                               key: 'sourceBundleId',
                               width: isMobile ? 240 : 210,
                               render: (value: string | null | undefined, record: StartMaterialDeliveryRow) => (
-                                <Select
+                                <div><Select
                                   value={value || undefined}
                                   placeholder="انتخاب بسته"
                                   options={(value && !sourceBundleOptions.some((option) => String(option.value) === String(value))
@@ -1239,7 +1244,7 @@ const StartProductionModal: React.FC<StartProductionModalProps> = ({
                                   className="w-full min-w-0"
                                   getPopupContainer={() => document.body}
                                   onChange={(bundleId) => onDeliveryRowSourceBundleChange(groupIndex, String(record.key), bundleId || null)}
-                                />
+                                /><QrScanPopover label="اسکن بسته برداشت" onScan={scan=>onDeliveryRowSourceBundleChange(groupIndex,String(record.key),resolveQrOption(scan,'product_bundles',sourceBundleOptions))}/></div>
                               ),
                             },
                             {
@@ -1365,7 +1370,23 @@ const StartProductionModal: React.FC<StartProductionModalProps> = ({
                             },
                           ];
 
-                          const activeColumns = isPiece ? [...pieceColumns, ...commonColumns] : commonColumns;
+                          const bulkLeather = !isPiece && group.categoryLabel === 'چرم'
+                            && (group.deliveryRows || []).every(row => computeConvertedSubQuantity({mainQuantity:1,mainUnit:row.mainUnit,subUnit:'فوت مربع'}) !== null);
+                          const activeColumns = bulkLeather ? [
+                            {
+                              title: 'مقدار چرم تحویلی (فوت مربع)', key: 'leatherQuantity', width: 240,
+                              render: (_: unknown, row: StartMaterialDeliveryRow) => <InputNumber
+                                aria-label="مقدار چرم تحویلی (فوت مربع)" min={0}
+                                value={computeConvertedSubQuantity({mainQuantity:row.mainQuantity,mainUnit:row.mainUnit,subUnit:'فوت مربع'})}
+                                className="w-full persian-number" stringMode
+                                formatter={formatGroupedInput} parser={parseNumberInput}
+                                onChange={value => {
+                                  const amount = computeConvertedSubQuantity({mainQuantity:value,mainUnit:'فوت مربع',subUnit:row.mainUnit});
+                                  if (amount !== null) onDeliveryRowFieldChange(groupIndex, String(row.key), 'mainQuantity', amount);
+                                }} />,
+                            },
+                            ...commonColumns.filter(column => !['mainUnit','mainQuantity','subUnit','subQuantity'].includes(column.key)),
+                          ] : isPiece ? [...pieceColumns, ...commonColumns] : commonColumns;
 
                           return (
                             <ResizableTable

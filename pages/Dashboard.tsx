@@ -260,7 +260,7 @@ const Dashboard: React.FC = () => {
       const totalSales = invoices?.reduce((sum, inv) => sum + (inv.total_invoice_amount || 0), 0) || 0;
 
       // Count in-production orders
-      const inProductionOrders = productionOrders?.filter(po => po.status === 'in_production').length || 0;
+      const inProductionOrders = productionOrders?.filter(po => ['in_production','in_progress'].includes(po.status)).length || 0;
 
       // Production orders by status
       const statusCounts = productionOrders?.reduce((acc: any, po) => {
@@ -389,6 +389,8 @@ const Dashboard: React.FC = () => {
       in_production: 'در حال تولید',
       todo: 'انجام نشده',
       completed: 'تکمیل شده',
+      done: 'تکمیل شده',
+      review: 'در حال بازبینی',
       cancelled: 'لغو شده',
       on_hold: 'معلق',
     };
@@ -403,6 +405,8 @@ const Dashboard: React.FC = () => {
       in_progress: 'blue',
       todo: 'red',
       completed: 'green',
+      done: 'green',
+      review: 'orange',
       cancelled: 'red',
       on_hold: 'purple',
     };

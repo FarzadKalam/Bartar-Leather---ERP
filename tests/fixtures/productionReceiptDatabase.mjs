@@ -40,6 +40,10 @@ export async function receiptDatabase() {
     await db.exec(await readFile(new URL(`../../migrations/${name}.sql`,import.meta.url),'utf8'));
   }
   const user=async id=>db.query("select set_config('test.user',$1,false)",[id]);
+  await db.exec('alter table production_orders add column production_stages_draft jsonb');
+  await db.exec(await readFile(new URL('../../migrations/20261122_cutting_receipt_counts.sql',import.meta.url),'utf8'));
+  await db.exec(await readFile(new URL('../../migrations/20261123_stage_route_receipts.sql',import.meta.url),'utf8'));
+  await db.exec(await readFile(new URL('../../migrations/20261124_production_receipt_batch.sql',import.meta.url),'utf8'));
   await user(ids.sender);
   const draft=(quantity=20,key=randomUUID())=>[{request_key:key,order_id:ids.order,destination_task_id:ids.task,target_shelf_id:ids.stage,lines:[{
     product_id:ids.product,source_shelf_id:ids.source,source_bundle_id:ids.bundle,unit:'فوت مربع',quantity,new_bundle:true

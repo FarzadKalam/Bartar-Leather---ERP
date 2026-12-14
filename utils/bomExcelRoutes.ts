@@ -1,5 +1,6 @@
 import { bomRouteGroups } from './bomGroupRoutes';
 import { attachRoutes, defaultTransferMode, finishedShelf, planIssue, stageKey, warehouse, type PlanStage, type PlannedTransfer } from './productionStagePlan';
+import { importedCuttingPatterns, type CuttingPatternImportRow } from './cuttingPatternImport';
 
 export interface BomExcelRoute {
   code: string;
@@ -13,7 +14,8 @@ export interface BomExcelRoute {
 }
 
 // Routing quantities are independent at each station. Only material rows own material consumption.
-export function importBomRoutes(stages: PlanStage[], materials: any[], rows: BomExcelRoute[]): PlanStage[] {
+export function importBomRoutes(stages: PlanStage[], materials: any[], rows: BomExcelRoute[], patternRows: CuttingPatternImportRow[] = []): PlanStage[] {
+  const patterns = importedCuttingPatterns(patternRows);
   const stations = new Map<string, string>([['انبار', warehouse], ['قفسهٔ خروجی', finishedShelf]]);
   stages.forEach((stage, index) => {
     const name = String(stage.name || stage.title || '').trim();
@@ -71,5 +73,15 @@ export function importBomRoutes(stages: PlanStage[], materials: any[], rows: Bom
   });
   const issue = planIssue(stages, routes);
   if (issue) throw new Error(issue);
+  for (const [code,config] of patterns) {
+    const route=routes.find(r=>r.routeCode===code);
+    if (!route?.bomIntermediate || route.from===warehouse || route.to===finishedShelf || route.unit!=='عدد')
+      throw new Error('الگوی چرم باید به خروجی قطعه‌ای برش با مرجع گروه مواد متصل باشد: '+code);
+    const group=groups.find(g=>g.raw.key===route.bomGroup);
+    if (!group || !['میلیمتر مربع','سانتیمتر مربع','متر مربع','فوت مربع'].includes(group.raw.unit))
+      throw new Error('واحد گروه الگوی چرم باید مساحت باشد.');
+    route.cuttingConsumption=config;
+    route.perItem=config.patterns.reduce((sum,p)=>sum+p.count,0);
+  }
   return attachRoutes(stages, routes);
 }

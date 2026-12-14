@@ -1,3 +1,4 @@
+import UserAccountActions from '../../components/UserAccountActions';
 import ResizableTable from '../../components/ResizableTable';
 import React, { useEffect, useState } from 'react';
 import { Button, Select, message, Switch, Avatar, Drawer, Form, Input, Upload } from 'antd';
@@ -250,6 +251,7 @@ const UsersTab: React.FC = () => {
               <div className="flex items-center gap-2">
                   <Button size="small" onClick={() => handleEdit(record)} disabled={!canEditRecord(record)}>ویرایش</Button>
                   <Button size="small" onClick={() => handleResetPassword(record.email)} disabled={!canEditRecord(record)}>ارسال لینک تغییر رمز</Button>
+                  {canEditRecord(record) && <UserAccountActions user={record} currentUserId={currentUserId} onChanged={() => void fetchData()} />}
               </div>
           )
       }
@@ -271,7 +273,7 @@ const UsersTab: React.FC = () => {
 
         <div className="overflow-x-auto">
             <ResizableTable
-                dataSource={users}
+                dataSource={users.filter(user => !user.archived_at)}
                 columns={columns}
                 rowKey="id"
                 loading={loading}

@@ -1,6 +1,10 @@
 import './productionHandoverSummary.test';
 import './materialRowCalculations.test';
-import { bomRouteGroups, connectBomGroup, refreshBomRoutes } from '../utils/bomGroupRoutes';
+import './productionHandoverState.test';
+import './cuttingConsumption.test';
+import './cuttingConversionReturn.test';
+import './stageHandoverRoutes.test';
+import { bomRouteGroups, connectBomGroup, refreshBomRoutes, remapMovedBomRoutes } from '../utils/bomGroupRoutes';
 import './productionStageExecution.test';
 import './bomExcelRoutes.test';
 import { attachRoutes, expectedAmount, materialChoices, planIssue, warehouse, finishedShelf, type PlannedTransfer } from '../utils/productionStagePlan';
@@ -244,6 +248,11 @@ const zeroedRow = applyDeliveryRowFieldUpdate(
 assert.equal(zeroedRow.mainQuantity, 0);
 assert.equal(zeroedRow.subQuantity, 0);
 assert.equal(zeroedRow.deliveredQty, 0);
+for (const feet of [0, 5, 7, 55, 5.5]) {
+  const bulk = applyDeliveryRowFieldUpdate({mainUnit:'میلیمتر مربع',subUnit:'فوت مربع',mainQuantity:0,subQuantity:0}, {deliveryType:'bulk'}, 'subQuantity', feet);
+  assert.ok(Math.abs(bulk.mainQuantity - feet * 92903.04) < 0.00001);
+  assert.equal((bulk as any).deliveredQty, bulk.mainQuantity);
+}
 
 const convertedByProductWidth = applyDeliveryRowFieldUpdate(
   {
@@ -431,3 +440,14 @@ leatherRows[0].pieces[0].quantity=3;
 leatherRows[0].pieces[0].final_usage=1.05;
 assert.deepEqual(refreshBomRoutes(both,bomRouteGroups(leatherRows)).map(r=>expectedAmount(r,5)),[7.75,15,10,5,6,10,10,5]);
 import './productionReceiptModel.test';
+const moveSource=bomRouteGroups([{key:'old',header:{category:'چرم'},pieces:[{key:'stable',name:'CH3',quantity:1,main_unit:'میلیمتر مربع',final_usage:3399}]}]);
+const moveRoutes=connectBomGroup([],moveSource[0],'1',{[moveSource[0].pieces[0].key]:{from:'2',to:'3'}});
+const moveTarget=bomRouteGroups([{key:'new',header:{category:'چرم'},pieces:[{key:'stable',name:'CH3',quantity:1,main_unit:'میلیمتر مربع',final_usage:3399}]}]);
+const movedRoutes=refreshBomRoutes(moveRoutes,moveTarget);
+assert.equal(movedRoutes.find(r=>r.from==='2')?.material,JSON.stringify(['new','stable']));
+assert.equal(movedRoutes.find(r=>r.from==='2')?.id,moveRoutes.find(r=>r.from==='2')?.id);
+
+const unchangedRoute={...moveRoutes[0],id:'history',material:JSON.stringify(['missing','removed'])};
+const remapped=remapMovedBomRoutes([{id:'laser',name:'Laser',materialRoutes:[...moveRoutes,unchangedRoute]}] as any,[{key:'new',pieces:[{key:'stable'}]}]);
+assert.equal(remapped[0].materialRoutes?.find(r=>r.from==='2')?.material,JSON.stringify(['new','stable']));
+assert.deepEqual(remapped[0].materialRoutes?.find(r=>r.id==='history'),unchangedRoute);

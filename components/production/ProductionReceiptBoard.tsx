@@ -1,50 +1,58 @@
+import ReceiptBatchActions from './ReceiptBatchActions';
+import StageSupplyApproval from './StageSupplyApproval';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Card, Empty, Input, InputNumber, Modal, Space, Tag, message } from 'antd';
+import { Alert, Button, Card, Empty, Input, InputNumber, Modal, Space, Tag } from 'antd';
 import { listReceipts, receiptAction, receiptChangedEvent } from '../../utils/productionReceipts';
 import { receiptTotals, validateReceiptAmounts, type ProductionReceipt } from '../../utils/productionReceiptModel';
 
 const labels = { draft: 'پیش‌نویس؛ بدون اثر بر موجودی', sent: 'در انتظار دریافت', partial: 'دریافت ناقص؛ مانده باز است', received: 'دریافت کامل', cancelled: 'لغوشده' };
 const number = (n: number) => Number(n).toLocaleString('fa-IR', { maximumFractionDigits: 6 });
-export default function ProductionReceiptBoard({ orderIds, onChanged }: { orderIds: string[]; onChanged?: () => void }) {
+export default function ProductionReceiptBoard({ orderIds, onChanged, taskId, direction }: { orderIds: string[]; onChanged?: () => void; taskId?:string; direction?:'incoming'|'outgoing' }) {
   const key = [...new Set(orderIds)].sort().join(',');
   const [receipts, setReceipts] = useState<ProductionReceipt[]>([]), [error, setError] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null), [loading, setLoading] = useState(false);
+  const [actionError, setActionError] = useState(''), [success, setSuccess] = useState('');
   const [quantities, setQuantities] = useState<Record<string, number>>({}), [reason, setReason] = useState('');
   const inFlight = useRef(false), retry = useRef<{ signature: string; id: string } | null>(null);
   const selected = receipts.find(r => r.id === selectedId);
   const refresh = useCallback(async () => {
-    try { setReceipts(await listReceipts(key ? key.split(',') : [])); setError(''); } catch (e: any) { setError(e.message); }
-  }, [key]);
+    try { const data=await listReceipts(key ? key.split(',') : []); setReceipts(taskId && direction ? data.filter(r=>(direction==='incoming'?r.destination_task_id:r.source_task_id)===taskId) : data); setError(''); } catch (e: any) { setError(e.message); }
+  }, [key,taskId,direction]);
   useEffect(() => { void refresh(); const changed = () => { void refresh(); };
     window.addEventListener(receiptChangedEvent, changed); return () => window.removeEventListener(receiptChangedEvent, changed);
   }, [refresh]);
-  const open = (r: ProductionReceipt) => { setSelectedId(r.id); setQuantities({}); setReason(''); retry.current = null; };
+  useEffect(() => { const openReceipt = (event: Event) => { const detail=(event as CustomEvent<string | {id:string;taskId?:string}>).detail; if ((typeof detail==='string' ? undefined : detail.taskId)!==taskId) return; setSelectedId(typeof detail==='string'?detail:detail.id); setQuantities({}); setReason(''); setActionError(''); void refresh(); }; window.addEventListener('open-production-receipt',openReceipt); return () => window.removeEventListener('open-production-receipt',openReceipt); },[refresh,taskId]);
+  const open = (r: ProductionReceipt) => { setActionError(''); setSuccess(''); setSelectedId(r.id); setQuantities({}); setReason(''); retry.current = null; };
   const act = async (action: 'send' | 'receive' | 'cancel') => {
     if (!selected || inFlight.current) return;
-    if (action === 'receive') { const issue = validateReceiptAmounts(selected.lines, quantities); if (issue) { message.error(issue); return; } }
+    setActionError(''); setSuccess('');
+    if (action === 'receive') { const issue = validateReceiptAmounts(selected.lines, quantities); if (issue) { setActionError(issue); return; } }
     const permitted = action === 'receive' ? selected.can_receive : selected.can_send;
-    if (!permitted && (!selected.can_proxy || reason.trim().length < 5)) { message.error('برای ثبت به نمایندگی، دلیل را بنویسید؛ این عملیات فقط برای مدیر مجاز است.'); return; }
+    if (!permitted && (!selected.can_proxy || reason.trim().length < 5)) { setActionError('برای ثبت به نمایندگی، دلیل را بنویسید؛ این عملیات فقط برای مدیر مجاز است.'); return; }
     inFlight.current = true; setLoading(true);
     const signature = JSON.stringify([selected.id, selected.revision, action, quantities, reason]);
     if (retry.current?.signature !== signature) retry.current = { signature, id: crypto.randomUUID() };
     try {
       await receiptAction(selected.id, selected.revision, action, quantities, reason, retry.current.id);
       setQuantities({}); setReason(''); retry.current = null; await refresh(); onChanged?.();
-      message.success(action === 'send' ? 'ارسال ثبت شد؛ موجودی مقصد تا تأیید دریافت قابل استفاده نیست.' : action === 'receive' ? 'فقط مقدار دریافت واقعی به موجودی مقصد اضافه شد.' : 'پیش‌نویس لغو شد؛ موجودی تغییری نکرد.');
+      setSelectedId(null);
+      setSuccess(action === 'send' ? 'ارسال ثبت شد؛ موجودی مقصد تا تأیید دریافت قابل استفاده نیست.' : action === 'receive' ? 'فقط مقدار دریافت واقعی به موجودی مقصد اضافه شد.' : 'پیش‌نویس لغو شد؛ موجودی تغییری نکرد.');
     } catch (e: any) {
       // A lost response may follow a committed receipt. Never retain the previous input as a new receipt.
-      setQuantities({}); retry.current = null; message.error(e.message); await refresh();
+      setQuantities({}); retry.current = null; setActionError(e.message); await refresh();
     }
     finally { inFlight.current = false; setLoading(false); }
   };
-  return <Card title="ارسال و دریافت مواد" extra={<Button onClick={() => void refresh()}>به‌روزرسانی تحویل‌ها</Button>} className="my-3" dir="rtl">
+  return <Card title={direction==='incoming'?'دریافت‌های این مرحله و تأیید دریافت':direction==='outgoing'?'خروجی‌های این مرحله و تأیید ارسال':'ارسال و دریافت مواد'} extra={<Button onClick={() => void refresh()}>به‌روزرسانی تحویل‌ها</Button>} className="my-3" dir="rtl">
+    {success && <Alert type="success" showIcon message={success} closable onClose={() => setSuccess('')} />}
     <p className="mb-3 text-sm">۱. ذخیرهٔ پیش‌نویس ← ۲. تأیید ارسال توسط تحویل‌دهنده ← ۳. ثبت مقدار واقعی توسط تحویل‌گیرنده</p>
+    {taskId && <ReceiptBatchActions receipts={receipts} onChanged={()=>{void refresh();onChanged?.();}}/>}
     {error ? <Alert type="warning" message={error} /> : receipts.length === 0 ? <Empty description="هنوز فرم جدیدی ثبت نشده؛ فرم‌های قبلی در سوابق تحویل هستند." /> :
       <div className="grid gap-3 md:grid-cols-2">{receipts.map(r => <div key={r.id} className="rounded-lg border p-3">
         <strong>تحویل {number(r.number)} — {r.stage_name}</strong><p>{r.order_name}</p><Tag>{labels[r.status]}</Tag>
         {r.returned_at && <Tag>ماندهٔ سفارش به مبدأ برگشت خورده</Tag>}
         <p className="my-2 text-sm">{r.sender_name} ← {r.receiver_name}</p>
-        <Button onClick={() => open(r)}>بازکردن / ثبت دریافت</Button>
+        <Button onClick={() => open(r)}>{r.status === 'draft' ? 'بازکردن / تأیید ارسال' : ['sent','partial'].includes(r.status) ? 'بازکردن / ثبت دریافت' : 'مشاهدهٔ سابقه'}</Button>
       </div>)}</div>}
     <Modal open={!!selected} onCancel={() => { if (!loading) setSelectedId(null); }} title={selected ? `تحویل ${number(selected.number)} به ${selected.stage_name}` : ''}
       zIndex={12000}
@@ -55,11 +63,14 @@ export default function ProductionReceiptBoard({ orderIds, onChanged }: { orderI
         {selected && ['sent','partial'].includes(selected.status) && <Button type="primary" loading={loading} disabled={!selected.can_receive && !selected.can_proxy} onClick={() => void act('receive')}>تأیید مقدار دریافت این نوبت</Button>}
       </Space>}>
       {selected && <div dir="rtl" className="space-y-3">
+        {actionError && <Alert type="error" showIcon message="ثبت انجام نشد" description={actionError} />}
         <Alert type="info" message={labels[selected.status]} description={selected.status === 'draft'
           ? 'این فرم هنوز اثری بر موجودی ندارد. پس از تأیید ارسال، تحویل‌گیرنده مقدار واقعی را وارد می‌کند. برای اصلاح پیش‌نویس، آن را لغو و فرم اصلاح‌شده را ثبت کنید.'
           : selected.status === 'received' ? 'مقادیر نمایش‌داده‌شده، سابقهٔ دریافت تأییدشده‌اند. موجودی فعلی ممکن است با ادامهٔ تولید یا برگشت به مبدأ تغییر کرده باشد.'
           : 'مقدار دریافت این نوبت را خودتان وارد کنید. ماندهٔ تأییدنشده جدا می‌ماند و به موجودی قابل‌مصرف مقصد اضافه نمی‌شود.'} />
         <p>تحویل‌دهنده: {selected.sender_name} | تحویل‌گیرنده: {selected.receiver_name}</p>
+        {selected.status==='draft'&&!selected.source_task_id&&<StageSupplyApproval receiptId={selected.id} manager={selected.can_proxy} disabled={loading}/>}
+        {['sent','partial'].includes(selected.status) && <Button disabled={loading||(!selected.can_receive&&!selected.can_proxy)} onClick={()=>setQuantities(Object.fromEntries(selected.lines.map(l=>[l.id,Math.max(0,Number(l.sent)-Number(l.received))])))}>پرکردن تمام مانده‌های این فرم</Button>}
         {selected.lines.map(line => <div key={line.id} className="rounded-lg border p-3">
           <strong>{line.product_name}</strong><p className="text-xs my-1">بستهٔ مبدأ: {line.source_label || 'بدون شماره'} | بستهٔ مقصد: {line.target_label || 'پس از دریافت ایجاد می‌شود'}</p>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">

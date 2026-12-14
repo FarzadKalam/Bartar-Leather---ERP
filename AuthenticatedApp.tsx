@@ -13,7 +13,7 @@ import { authProvider } from "./authProvider";
 import { supabase } from "./supabaseClient";
 import { MODULES } from "./moduleRegistry";
 
-const Layout = lazy(() => import("./components/Layout"));
+const CompanionOperationLayout = lazy(() => import("./components/worker/CompanionOperationLayout"));
 const ProfilePage = lazy(() => import("./pages/ProfilePage"));
 const SettingsPage = lazy(() => import("./pages/Settings/SettingsPage"));
 const ModuleShow = lazy(() => import("./pages/ModuleShow"));
@@ -197,9 +197,9 @@ function AuthenticatedApp() {
           <Route
             element={
               <Authenticated key="authenticated-inner" fallback={<CatchAllNavigate to="/login" />}>
-                <Layout isDarkMode={false} toggleTheme={() => {}}>
+                <CompanionOperationLayout>
                   <Outlet />
-                </Layout>
+                </CompanionOperationLayout>
               </Authenticated>
             }
           >

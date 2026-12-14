@@ -30,6 +30,18 @@ export function planProductionReturn(initial: ProductionMove[], logs: any[]): Pr
     const expected = opening.get(key) || 0;
     const originKey = [p, from, src].join(':');
     const targetKey = [p, to, dst].join(':');
+    if (log.allocation_phase === 'in') {
+      if (!to || !log.origin_shelf_id || !log.origin_bundle_id) throw historyError();
+      deposit(targetKey, { shelf: log.origin_shelf_id, bundle: log.origin_bundle_id, qty });
+      continue;
+    }
+    // A cut creates WIP at the cutting station. Returning those pieces may
+    // relocate WIP, but can never undo the consumed raw leather.
+    if (log.conversion_phase === 'create') {
+      if (from || !to) throw historyError();
+      deposit(targetKey, {shelf:to,bundle:dst,qty});
+      continue;
+    }
     // Ambiguous histories must never borrow material from another order.
     const external = log.stage_task_id && !log.source_task_id && log.destination_task_id && !log.notes;
     if (external) {
@@ -52,7 +64,7 @@ export function planProductionReturn(initial: ProductionMove[], logs: any[]): Pr
       if (taken <= epsilon) break;
       lot.qty -= taken;
       remaining -= taken;
-      deposit(to ? targetKey : wasteKey, { ...lot, qty: taken });
+      if (log.conversion_phase !== 'consume' && log.allocation_phase !== 'out') deposit(to ? targetKey : wasteKey, { ...lot, qty: taken });
     }
   }
   if ([...opening.values()].some(qty => qty > epsilon)) throw historyError();

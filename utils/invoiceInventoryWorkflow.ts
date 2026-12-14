@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { assertIncomingBundleShelves } from './manualStockMovements';
 import { applyInventoryDeltas, syncMultipleProductsStock } from './inventoryTransactions';
 import { buildStockTransferPayload, getStockTransferLinkedRecordIds } from './stockTransferHelpers';
 import { convertBetweenUnits, normalizeUnitValue } from './unitConversions';
@@ -364,6 +365,12 @@ export const applyInvoiceFinalizationInventory = async ({
 
   if (deltas.length === 0) return { applied: false };
 
+
+  if (direction === 'purchase' && isFinalStatus(nextStatus)) {
+    await assertIncomingBundleShelves(supabase, deltas.map(row => ({
+      voucherType: 'incoming', bundleId: row.bundleId, toShelfId: row.shelfId,
+    })));
+  }
   await applyInventoryDeltas(supabase, deltas);
 
   const { error: insertError } = await supabase
@@ -424,6 +431,10 @@ export const syncInvoiceInventoryOnSave = async ({
   nextInvoiceItems,
   userId,
 }: SyncInvoiceInventoryOnSaveParams) => {
+  // Current database commits stock with the invoice in the same transaction.
+  // Keep the old path only for pre-migration databases and test fixtures.
+  const atomic = await supabase.from(moduleId).select('inventory_atomic_version').eq('id',recordId).maybeSingle();
+  if (!atomic.error && atomic.data?.inventory_atomic_version === 1) return {applied:false,skipped:'database_atomic' as const};
   const previousItems = Array.isArray(previousInvoiceItems) ? previousInvoiceItems : [];
   const nextItems = Array.isArray(nextInvoiceItems) ? nextInvoiceItems : [];
   const previousItemsSignature = buildInvoiceItemsInventorySignature(previousItems);

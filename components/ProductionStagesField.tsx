@@ -1,3 +1,9 @@
+import './production/stageStrip.css';
+import { taskWithProductionProgress, stageReceiptDisplayRows } from '../utils/productionStageDisplay';
+import type { ProductionReceipt } from '../utils/productionReceiptModel';
+import StageOutputReceipts, {type StageOutputContext} from './production/StageOutputReceipts';
+import CuttingReceiptForm, { type CuttingContext } from './production/CuttingReceiptForm';
+import { handoverFormState } from '../utils/productionHandoverState';
 import { getHandoverCurrentQuantity } from '../utils/productionHandoverSummary';
 import { createPortal } from 'react-dom';
 import ProductionQuantityEditor from './production/ProductionQuantityEditor';
@@ -28,7 +34,7 @@ import persian_fa from 'react-date-object/locales/persian_fa';
 import gregorian from 'react-date-object/calendars/gregorian';
 import gregorian_en from 'react-date-object/locales/gregorian_en';
 import { prepareProductionMoves } from '../utils/productionTransaction';
-import { saveReceiptDrafts, confirmLegacyReceipt, productionTransitShelf } from '../utils/productionReceipts';
+import { saveReceiptDrafts, confirmLegacyReceipt, productionTransitShelf, listReceipts } from '../utils/productionReceipts';
 import ProductionReceiptBoard from './production/ProductionReceiptBoard';
 import { type ProductionMove } from '../utils/productionWorkflow';
 import { CREATE_NEW_BUNDLE_VALUE, USE_SOURCE_BUNDLE_VALUE, hasTargetBundleSelection, isCreateNewBundleValue, isUseSourceBundleValue } from '../utils/productionBundles';
@@ -107,6 +113,8 @@ type StageHandoverContext = {
 };
 
 type StageHandoverForm = {
+  persisted?: boolean;
+  receiptId?: string;
   id: string;
   direction?: StageHandoverTrafficType;
   sourceTaskId: string | null;
@@ -157,6 +165,7 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
   const [handoverOrderTitle, setHandoverOrderTitle] = useState<string | null>(null);
   const [handoverContext, setHandoverContext] = useState<StageHandoverContext | null>(null);
   const [handoverGroups, setHandoverGroups] = useState<StageHandoverGroup[]>([]);
+  const [stageReceipts, setStageReceipts] = useState<ProductionReceipt[]>([]);
   const [handoverForms, setHandoverForms] = useState<StageHandoverForm[]>([]);
   const [nextStageTotalsByProduct, setNextStageTotalsByProduct] = useState<Record<string, number>>({});
   const [nextStageSubTotalsByProduct, setNextStageSubTotalsByProduct] = useState<Record<string, number>>({});
@@ -176,6 +185,9 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
     return () => { active = false; };
   }, [handoverEditorOpen]);
   const [handoverLoading, setHandoverLoading] = useState(false);
+  const [handoverError, setHandoverError] = useState('');
+  const [stageOutputContext,setStageOutputContext]=useState<StageOutputContext|null>(null);
+  const [cuttingContext,setCuttingContext]=useState<CuttingContext|null>(null);
   const [stageShelfLocked, setStageShelfLocked] = useState(true);
   const [stageShelfCheckFailed, setStageShelfCheckFailed] = useState(false);
   const [stageShelfSaving, setStageShelfSaving] = useState(false);
@@ -404,8 +416,10 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
       const { data: users } = await supabase.from('profiles').select('id, full_name');
       const { data: roles } = await supabase.from('org_roles').select('id, title');
       setAssignees({ users: users || [], roles: roles || [] });
+      return { users: users || [], roles: roles || [] };
     } catch (e) {
       console.error('Error fetching assignees', e);
+      return assignees;
     }
   };
 
@@ -481,8 +495,13 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
         .order('sort_order', { ascending: true });
 
       if (error) throw error;
-      const next = data || [];
+      const progress = await supabase.rpc('production_task_progress', { order_key: recordId });
+      if (progress.error) throw progress.error;
+      setStageReceipts(await listReceipts([recordId]));
+      const states = new Map<string,string>((progress.data || []).map((row: any) => [row.id,row.status]));
+      const next = (data || []).map((row: any) => ({...row, status: states.get(row.id) || row.status}));
       setTasks(next);
+      setHandoverTask((current: any) => current ? {...current, status: states.get(current.id) || current.status} : current);
       return next;
     } catch (error: any) {
       console.error('Error fetching tasks:', error);
@@ -500,6 +519,13 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
     fetchCurrentUser();
     fetchProductionShelves();
   }, [recordId, isBom, isReadyToLoad, fetchCurrentUser, fetchProductionShelves]);
+
+  useEffect(() => {
+    const refresh = () => { if (isReadyToLoad) void fetchTasks(); };
+    window.addEventListener('production-receipts-changed', refresh);
+    window.addEventListener('focus', refresh);
+    return () => { window.removeEventListener('production-receipts-changed', refresh); window.removeEventListener('focus', refresh); };
+  }, [recordId, isBom, isReadyToLoad]);
 
   const syncOrderQuantity = useCallback(async (nextLines: any[]) => {
     if (!recordId || isBom) return;
@@ -1088,25 +1114,36 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
   }, []);
 
   const openTaskHandoverModal = useCallback(async (task: any, providedTasks?: any[]) => {
-    if (!task?.id || !recordId || isBom) return;
+    if (!task?.id || !recordId || isBom) return null;
     try {
       setHandoverLoading(true);
       setStageShelfLocked(true);
       setStageShelfCheckFailed(false);
       if (!productionShelfOptions.length) await fetchProductionShelves();
-      if (!assignees.users.length && !assignees.roles.length) await fetchAssignees();
+      const loadedAssignees = (!assignees.users.length && !assignees.roles.length)
+        ? await fetchAssignees() : assignees;
+      const resolveLoadedAssignee = (id: string | null, type: string | null) => {
+        if (!id) return 'تعیین نشده';
+        return type === 'role'
+          ? loadedAssignees?.roles.find((r: any) => String(r.id) === String(id))?.title || 'تعیین نشده'
+          : loadedAssignees?.users.find((u: any) => String(u.id) === String(id))?.full_name || 'تعیین نشده';
+      };
 
-      const [{ data: latestTask }, { data: order }, shelfLockResult] = await Promise.all([
+      const [{ data: latestTask }, { data: order }, shelfLockResult, progressResult, receipts] = await Promise.all([
         supabase.from('tasks').select('*').eq('id', task.id).maybeSingle(),
         supabase
           .from('production_orders')
-          .select('id, name, system_code, quantity, assignee_id, assignee_type, grid_materials, production_shelf_id')
+          .select('id, name, system_code, quantity, assignee_id, assignee_type, grid_materials, production_shelf_id, production_stages_draft')
           .eq('id', recordId)
           .maybeSingle(),
         readOnly ? Promise.resolve({ data: true, error: null })
           : supabase.rpc('production_stage_shelf_is_locked', { p_task_id: task.id }),
+        supabase.rpc('production_task_progress', { order_key: recordId }),
+        listReceipts([recordId]),
       ]);
-      const currentTask = latestTask || task;
+      if (progressResult.error) throw progressResult.error;
+      const currentTask = taskWithProductionProgress(latestTask || task, progressResult.data || []);
+      setStageReceipts(receipts);
       if (!readOnly) {
         if (shelfLockResult.error) {
           setStageShelfCheckFailed(true);
@@ -1122,6 +1159,16 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
         ? lineTasks[currentTaskIndex + 1]
         : null;
 
+      const plannedStages = order?.production_stages_draft || [];
+      const cuttingRoute = plannedStages.flatMap((s:any)=>s.materialRoutes||[]).find((r:any)=>r.cuttingConsumption && plannedStages.some((s:any)=>[r.from,r.to].includes(s.id) && s.name===currentTask.name));
+      const sourcePlan=plannedStages.find((s:any)=>s.id===cuttingRoute?.from);
+      const destPlan=plannedStages.find((s:any)=>s.id===cuttingRoute?.to);
+      const cutSource=lineTasks.find((t:any)=>t.name===sourcePlan?.name);
+      const cutDest=lineTasks.find((t:any)=>t.name===destPlan?.name);
+      const cutMaterial=cuttingRoute?.bomGroup ? (order?.grid_materials||[]).find((m:any)=>m.key===JSON.parse(cuttingRoute.bomGroup)[0]) : null;
+      const loadedCuttingContext = order && cuttingRoute && cutSource && cutDest && cutMaterial ? {orderId:order.id,route:cuttingRoute,source:cutSource,destination:cutDest,productId:cutMaterial.header.selected_product_id,quantity:Number(lines.find(l=>l.id===lineId)?.quantity || order.quantity)} : null;
+      setCuttingContext(loadedCuttingContext);
+      setStageOutputContext(order ? {orderId:order.id,stages:plannedStages,task:currentTask,tasks:lineTasks,quantity:Number(lines.find(l=>l.id===lineId)?.quantity || order.quantity)} : null);
       const previousHandover = previousTask ? getHandoverFromTask(previousTask) : null;
       const currentHandover = getHandoverFromTask(currentTask);
       const nextHandover = nextTask ? getHandoverFromTask(nextTask) : null;
@@ -1205,12 +1252,12 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
       const defaultGiver: StageAssignee = {
         id: defaultGiverSourceId ? String(defaultGiverSourceId) : null,
         type: defaultGiverSourceType === 'role' ? 'role' : (defaultGiverSourceType === 'user' ? 'user' : null),
-        label: assigneeLabelFromIds(defaultGiverSourceId, defaultGiverSourceType),
+        label: resolveLoadedAssignee(defaultGiverSourceId, defaultGiverSourceType),
       };
       const defaultReceiver: StageAssignee = {
         id: currentTask?.assignee_id ? String(currentTask.assignee_id) : null,
         type: currentTask?.assignee_type === 'role' ? 'role' : (currentTask?.assignee_type === 'user' ? 'user' : null),
-        label: assigneeLabelFromIds(currentTask?.assignee_id, currentTask?.assignee_type),
+        label: resolveLoadedAssignee(currentTask?.assignee_id, currentTask?.assignee_type),
       };
 
       const normalizeForm = (rawForm: any): StageHandoverForm => {
@@ -1342,7 +1389,7 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
             wasteByProduct: {},
             updatedAt: new Date().toISOString(),
           }]
-      ).map((form: any) => normalizeForm(form));
+      ).map((form: any) => ({ ...normalizeForm(form), persisted: seedForms.length > 0, receiptId: form?.receiptId }));
 
       const preferredFormId = String(currentHandover?.activeFormId || normalizedForms[0]?.id || '');
       const activeForm = normalizedForms.find((form) => String(form.id) === preferredFormId) || normalizedForms[0];
@@ -1410,7 +1457,7 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
         groups: withOrderGroups,
         giverConfirmation: activeForm?.giverConfirmation || { confirmed: false },
         receiverConfirmation: activeForm?.receiverConfirmation || { confirmed: false },
-        previousTotalsByProduct: toGroupTotals((activeForm?.groups || []) as any),
+        previousTotalsByProduct: activeForm?.persisted ? toGroupTotals((activeForm.groups || []) as any) : {},
         previousWasteByProduct: activeForm?.wasteByProduct || {},
         previousWasteBundleByProduct: activeForm?.wasteBundleByProduct || {},
         sourceTotalsByProduct,
@@ -1436,13 +1483,16 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
       );
       setHandoverFormsModalOpen(true);
       setHandoverEditorOpen(false);
+      return loadedCuttingContext;
     } catch (error: any) {
       message.error(error?.message || 'خطا در بارگذاری فرم تحویل');
+      return null;
     } finally {
       setHandoverLoading(false);
     }
   }, [
     recordId,
+    lines,
     isBom,
     productionShelfOptions.length,
     fetchProductionShelves,
@@ -1707,14 +1757,17 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
   }, [handoverContext?.targetShelfId, handoverGroups, toNumber]);
 
   const saveHandover = useCallback(async (confirmSide?: StageHandoverSide) => {
+    setHandoverError('');
     if (!handoverContext || !handoverTask) return false;
-    if (confirmSide && activeHandoverFormId && handoverForms.some(f => f.id === activeHandoverFormId)) {
+    if (confirmSide && activeHandoverFormId && handoverForms.some(f => f.id === activeHandoverFormId && handoverFormState(f).legacy)) {
       try {
         const confirmation = await confirmLegacyReceipt(handoverContext.taskId, activeHandoverFormId, confirmSide);
         setHandoverContext(previous => previous ? { ...previous, [`${confirmSide}Confirmation`]: confirmation } : previous);
         message.success('تأیید سابقه ثبت شد؛ موجودی دوباره منتقل نشد.');
+        setHandoverEditorOpen(false);
+        setHandoverFormsModalOpen(true);
         return true;
-      } catch (error: any) { message.error(error.message); return false; }
+      } catch (error: any) { setHandoverError(error.message); return false; }
     }
 
     const currentTaskId = String(handoverContext.taskId);
@@ -1764,19 +1817,19 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
       : String(handoverTask?.name || handoverTask?.title || 'مرحله');
 
     if (handoverTrafficType === 'incoming' && !handoverContext.targetShelfId) {
-      message.error('قفسه این مرحله انتخاب نشده است.');
+      setHandoverError('قفسه این مرحله انتخاب نشده است.');
       return false;
     }
     if (!computedSourceShelfId) {
-      message.error('قفسه مبدا مشخص نشده است.');
+      setHandoverError('قفسه مبدا مشخص نشده است.');
       return false;
     }
     if (!computedTargetShelfId) {
-      message.error('قفسه مقصد مشخص نشده است.');
+      setHandoverError('قفسه مقصد مشخص نشده است.');
       return false;
     }
     if (handoverTrafficType === 'outgoing' && !computedDestinationTaskId) {
-      message.error('مرحله مقصد برای تحویل خروجی انتخاب نشده است.');
+      setHandoverError('مرحله مقصد برای تحویل خروجی انتخاب نشده است.');
       return false;
     }
 
@@ -2264,13 +2317,14 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
       await saveReceiptDrafts({ kind: 'handover', orders: [{ id: handoverContext.orderId }],
         moves: movementResults, deltas, transfers: transferLogs, tasks: [{ id: currentTaskId,
           previous: freshTask?.recurrence_info ?? null, shelf: freshTask?.production_shelf_id || null, recurrence: nextRecurrence }] });
+      setHandoverForms(forms => forms.filter(form => form.id !== formId || form.persisted));
       message.success('پیش‌نویس ذخیره شد؛ تأیید ارسال و دریافت را در بخش «ارسال و دریافت مواد» انجام دهید.');
       if (handoverDraftKey) clearDurableDraft(handoverDraftKey);
       setHandoverEditorOpen(false);
       setHandoverFormsModalOpen(true);
       return true;
     } catch (error: any) {
-      message.error(error?.message || 'خطا در ثبت فرم تحویل');
+      setHandoverError(error?.message || 'خطا در ثبت فرم تحویل');
       return false;
     } finally {
       setHandoverLoading(false);
@@ -2324,6 +2378,11 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
     if (!formId) return;
     const form = handoverForms.find((item) => String(item.id) === String(formId));
     if (!form) return;
+    setHandoverError('');
+    if (form.receiptId) {
+      window.dispatchEvent(new CustomEvent('open-production-receipt', { detail: {id:form.receiptId,taskId:handoverTask?.id} }));
+      return;
+    }
     const trafficType: StageHandoverTrafficType = form.direction === 'outgoing' ? 'outgoing' : 'incoming';
     setActiveHandoverFormId(String(form.id));
     setHandoverGroups(Array.isArray(form.groups) ? form.groups : []);
@@ -2339,7 +2398,7 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
         receiver: form.receiver || prev.receiver,
         giverConfirmation: form.giverConfirmation || { confirmed: false },
         receiverConfirmation: form.receiverConfirmation || { confirmed: false },
-        previousTotalsByProduct: toGroupTotals((form.groups || []) as any),
+        previousTotalsByProduct: form.persisted ? toGroupTotals((form.groups || []) as any) : {},
         previousWasteByProduct: form.wasteByProduct || {},
         previousWasteBundleByProduct: form.wasteBundleByProduct || {},
       };
@@ -2359,9 +2418,10 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
     setHandoverDestinationStageId(form.destinationTaskId ? String(form.destinationTaskId) : null);
     setHandoverEditorOpen(true);
     setHandoverFormsModalOpen(false);
-  }, [handoverForms, toGroupTotals, handoverTask?.id]);
+  }, [handoverForms, toGroupTotals, handoverTask?.id, cuttingContext]);
 
   const handleCreateHandoverForm = useCallback(() => {
+    setHandoverError('');
     if (!handoverContext) return;
     const emptyGroups = (handoverContext.groups || []).map((group) =>
       recalcHandoverGroup({
@@ -2419,7 +2479,7 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
     setHandoverDestinationStageId(null);
     setHandoverEditorOpen(true);
     setHandoverFormsModalOpen(false);
-  }, [buildHandoverFormId, handoverContext, recalcHandoverGroup]);
+  }, [buildHandoverFormId, handoverContext, recalcHandoverGroup, cuttingContext, handoverTask?.id]);
 
   const openTaskHandoverModalWithOptions = useCallback(async (task: any, providedTasks?: any[], options?: OpenHandoverOptions) => {
     if (!task?.id) return;
@@ -3133,6 +3193,8 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
       const piecesByProduct = buildPiecesByProduct((form.groups || []) as any);
       return {
         id: String(form.id),
+        persisted: !!form.persisted,
+        receiptId: form.receiptId,
         ownerTaskId: currentTaskId,
         direction,
         title: `فرم ${toPersianNumber(index + 1)}`,
@@ -3185,6 +3247,8 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
         outgoingRows.push({
           id: String(form?.id || `handover_form_${ownerTaskId}_${index}`),
           ownerTaskId,
+          persisted: true,
+          receiptId: form?.receiptId,
           direction: 'outgoing',
           title: `فرم ${toPersianNumber(index + 1)}`,
           giverName: form?.giver?.label || assigneeLabelFromIds(handoverTask?.assignee_id, handoverTask?.assignee_type) || null,
@@ -3203,17 +3267,19 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
       });
     });
 
-    return [...incomingRows, ...outgoingRows].sort((a, b) => {
+    const legacyRows = [...incomingRows, ...outgoingRows].filter(row => !row.receiptId);
+    return [...legacyRows, ...stageReceiptDisplayRows(stageReceipts, currentTaskId, tasks)].sort((a, b) => {
       const aTime = new Date(a.updatedAt || a.createdAt || 0).getTime();
       const bTime = new Date(b.updatedAt || b.createdAt || 0).getTime();
       return bTime - aTime;
     });
-  }, [assigneeLabelFromIds, getHandoverFromTask, getLineTaskChain, handoverForms, handoverTask, tasks, toGroupTotals, toNumber]);
+  }, [assigneeLabelFromIds, getHandoverFromTask, getLineTaskChain, handoverForms, handoverTask, tasks, stageReceipts, toGroupTotals, toNumber]);
 
   const handoverPreviousRowsByGroupKey = useMemo<Record<string, StageHandoverDeliveryRow[]>>(() => {
     const map: Record<string, StageHandoverDeliveryRow[]> = {};
     const activeFormId = String(activeHandoverFormId || '').trim();
     (handoverForms || []).forEach((form) => {
+      if (!form.persisted) return;
       if (activeFormId && String(form?.id || '').trim() === activeFormId) return;
       const groups = Array.isArray(form?.groups) ? form.groups : [];
       groups.forEach((group: any, groupIndex: number) => {
@@ -3714,7 +3780,7 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
                 </Tooltip>
               )}
 
-              <div className={`relative flex-1 flex bg-gray-100 rounded-lg overflow-visible border border-gray-200 ${compact ? 'min-h-16' : 'min-h-24'}`}>
+              <div className={`production-stage-strip relative flex-1 flex bg-gray-100 rounded-lg overflow-visible border border-gray-200 ${compact ? 'min-h-16' : 'min-h-24'}`}>
                 {lineSegments.map((segment: any, index: number) => (
                   segment.type === 'task' ? (
                     (() => {
@@ -3745,7 +3811,7 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
                             : undefined,
                         }}
                       >
-                        <div className="relative flex flex-col items-center justify-center w-full h-full px-8 overflow-hidden">
+                        <div className="production-stage-card-content relative flex flex-col items-center justify-center w-full h-full px-8 overflow-hidden">
                           <Avatar
                             size={compact ? 22 : 28}
                             src={normalizeStoragePublicUrl(segment?.assignee?.avatar_url) || undefined}
@@ -3794,15 +3860,24 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
                           )}
                         </div>
                       }
-                      trigger={compact ? 'hover' : 'click'}
+                      trigger="click"
                       overlayStyle={{ zIndex: 10000 }}
                       title={null}
                     >
                       <div
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`تنظیم مرحله ${segment.label}`}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            event.currentTarget.click();
+                          }
+                        }}
                         className={`relative flex items-center justify-center cursor-pointer transition-all group ${index !== 0 ? 'border-r border-white/30' : ''} ${index === 0 ? 'rounded-r-lg' : ''} ${index === lineSegments.length - 1 ? 'rounded-l-lg' : ''}`}
                         style={{ flex: 1, border: '1px dashed #d1d5db', backgroundColor: 'transparent' }}
                       >
-                        <div className="relative flex flex-col items-center justify-center w-full h-full px-8 overflow-hidden">
+                        <div className="production-stage-card-content relative flex flex-col items-center justify-center w-full h-full px-8 overflow-hidden">
                           <Avatar
                             size={compact ? 22 : 28}
                             icon={<UserOutlined />}
@@ -4067,17 +4142,20 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
         currentStageInventory={handoverStageInventoryRows}
         sourceStageName={String(handoverContext?.sourceStageName || 'شروع تولید')}
         summaries={handoverSummaryRows}
-        forms={handoverFormRows}
+        forms={cuttingContext && handoverTask?.id === cuttingContext.destination.id ? handoverFormRows.filter(form=>form.persisted) : handoverFormRows}
         nextStageName={handoverNextTask?.name || handoverNextTask?.title || null}
         selectedFormId={activeHandoverFormId}
         onSelectForm={(formId) => setActiveHandoverFormId(formId)}
         onCreateForm={handleCreateHandoverForm}
         onOpenForm={handleOpenHandoverForm}
+        onOpenReceipt={id=>window.dispatchEvent(new CustomEvent('open-production-receipt',{detail:{id,taskId:handoverTask?.id}}))}
         onClose={closeHandoverModal}
         activityDetailsHref={handoverTask?.id ? `/tasks/${handoverTask.id}` : null}
+        receiptPanel={<>{cuttingContext && handoverTask?.id === cuttingContext.source.id && <CuttingReceiptForm context={cuttingContext} onSaved={()=>{}}/>}
+          {stageOutputContext && <StageOutputReceipts key={stageOutputContext.task.id} context={stageOutputContext} readOnly={readOnly}/>}
+          {handoverContext?.orderId && <><ProductionReceiptBoard orderIds={[handoverContext.orderId]} taskId={handoverTask?.id} direction="incoming"/><ProductionReceiptBoard orderIds={[handoverContext.orderId]} taskId={handoverTask?.id} direction="outgoing"/></>}</>}
         stageActivityPanel={handoverTask ? (
           <div className="space-y-4" dir="rtl">
-            {handoverContext?.orderId && <ProductionReceiptBoard orderIds={[handoverContext.orderId]} onChanged={() => { void openTaskHandoverModal(handoverTask, tasks); }} />}
             <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
               <div>
                 <div className="text-base font-black text-[#17372a]">اطلاعات فعالیت</div>
@@ -4211,9 +4289,10 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
 
       <TaskHandoverModal
         open={handoverEditorOpen && !!handoverTask && !!handoverContext}
-        legacy={handoverForms.some(f => f.id === activeHandoverFormId)}
+        error={handoverError}
+        legacy={handoverForms.some(f => f.id === activeHandoverFormId && handoverFormState(f).legacy)}
         loading={handoverLoading}
-        locked={handoverForms.some(f => f.id === activeHandoverFormId) || !!(handoverContext?.giverConfirmation?.confirmed || handoverContext?.receiverConfirmation?.confirmed)}
+        locked={handoverForms.some(f => f.id === activeHandoverFormId && handoverFormState(f).legacy) || !!(handoverContext?.giverConfirmation?.confirmed || handoverContext?.receiverConfirmation?.confirmed)}
         taskName={String(handoverTask?.name || handoverTask?.title || 'مرحله')}
         sourceStageName={String(handoverContext?.sourceStageName || 'شروع تولید')}
         nextStageName={handoverNextTask?.name || handoverNextTask?.title || null}

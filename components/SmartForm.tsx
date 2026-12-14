@@ -1,4 +1,5 @@
 import { snapshotBomStages } from '../utils/bomGroupRoutes';
+import {insertInvoiceOnce} from '../utils/invoiceInsert';
 import { calculateMaterialRow } from '../utils/materialRowCalculations';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { App, Form, Button, Spin, Divider, Select, Space, Checkbox, InputNumber } from 'antd';
@@ -40,6 +41,7 @@ interface SmartFormProps {
   module: ModuleDefinition;
   visible: boolean;
   onCancel: () => void;
+  onCreated?: (record: Record<string, any>) => void;
   onSave?: (values: any, meta?: { productInventory?: any[] }) => void;
   recordId?: string;
   title?: string;
@@ -50,7 +52,7 @@ interface SmartFormProps {
 const AUTO_NAME_PREFIX_KEY = '__auto_name_prefix';
 
 const SmartForm: React.FC<SmartFormProps> = ({ 
-  module, visible, onCancel, onSave, recordId, title, isBulkEdit = false,
+  module, visible, onCancel, onSave, onCreated, recordId, title, isBulkEdit = false,
   initialValues: initialValuesProp
 }) => {
   const initialValues = useMemo(() => initialValuesProp ?? {}, [initialValuesProp]);
@@ -68,6 +70,8 @@ const SmartForm: React.FC<SmartFormProps> = ({
   const [modulePermissions, setModulePermissions] = useState<{ view?: boolean; edit?: boolean; delete?: boolean }>({});
   const [fieldPermissions, setFieldPermissions] = useState<Record<string, boolean>>({});
   const isApplyingAutoProductNameRef = useRef(false);
+  const invoiceCreateId=useRef(crypto.randomUUID());
+  useEffect(()=>{if(visible)invoiceCreateId.current=crypto.randomUUID();},[visible]);
   const [assignees, setAssignees] = useState<{ users: any[]; roles: any[] }>({ users: [], roles: [] });
   const [lastAppliedBomId, setLastAppliedBomId] = useState<string | null>(null);
   const [lastAppliedParentProductId, setLastAppliedParentProductId] = useState<string | null>(null);
@@ -900,6 +904,7 @@ const SmartForm: React.FC<SmartFormProps> = ({
         return;
       }
 
+      if(!recordId&&['invoices','purchase_invoices'].includes(module.id))values.id=invoiceCreateId.current;
       const sanitizedValues = stripInternalFormFields(values);
       const persistenceValues = module.id === 'products' ? values : sanitizedValues;
 
@@ -1000,7 +1005,10 @@ const SmartForm: React.FC<SmartFormProps> = ({
           } else {
             const insertSelect = module.id === 'products' ? 'id, main_unit, sub_unit' : 'id';
             let insertPayload = values;
-            let { data: insertedRow, error } = await supabase
+            const isInvoice = ['invoices', 'purchase_invoices'].includes(module.id);
+            let { data: insertedRow, error } = isInvoice
+              ? await insertInvoiceOnce(supabase, module.table, insertPayload)
+              : await supabase
               .from(module.table)
               .insert(insertPayload)
               .select(insertSelect)
@@ -1010,7 +1018,9 @@ const SmartForm: React.FC<SmartFormProps> = ({
               const fallbackPayload = omitMissingColumn(insertPayload, missingColumn);
               if (fallbackPayload !== insertPayload) {
                 insertPayload = fallbackPayload;
-                const retryResult = await supabase
+                const retryResult = isInvoice
+                  ? await insertInvoiceOnce(supabase, module.table, insertPayload)
+                  : await supabase
                   .from(module.table)
                   .insert(insertPayload)
                   .select(insertSelect)
@@ -1078,6 +1088,7 @@ const SmartForm: React.FC<SmartFormProps> = ({
             } catch (err) {
               console.warn('Changelog insert failed:', err);
             }
+            onCreated?.({...sanitizedValues, ...inserted});
           }
         }
 
@@ -1236,7 +1247,7 @@ const SmartForm: React.FC<SmartFormProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 z-[1300] flex items-center justify-center p-3 md:p-4 backdrop-blur-sm animate-fadeIn">
+    <div className="smart-form-overlay fixed inset-0 bg-black/50 z-[1300] flex items-center justify-center p-3 md:p-4 backdrop-blur-sm animate-fadeIn">
       <div className="bg-white dark:bg-[#1e1e1e] w-full max-w-5xl max-h-[90dvh] md:max-h-[90vh] rounded-3xl shadow-2xl flex flex-col overflow-hidden">
         
         {/* Header */}
@@ -1277,7 +1288,7 @@ const SmartForm: React.FC<SmartFormProps> = ({
                 recordId ? <div ref={setQuantityEditorTarget} /> :
                 <section className="mb-5 rounded-2xl border border-green-200 bg-green-50 p-4">
                   <Form.Item name="quantity" label="تعداد محصولی که می‌خواهید تولید کنید" rules={[{ required: true }]} initialValue={1}>
-                    <InputNumber min={1} disabled={!canEditModule} />
+                    <InputNumber min={1} precision={0} inputMode="numeric" parser={toUnitQuantityNumber} style={{width:'100%'}} disabled={!canEditModule} />
                   </Form.Item>
                   <p className="text-xs m-0">این تعداد برای کل سفارش است؛ تعداد قطعات شناسنامه مربوط به یک محصول است.</p>
                 </section>

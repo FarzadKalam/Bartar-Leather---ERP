@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import CuttingPatternEditor from './CuttingPatternEditor';
+import { cuttingConsumption, type CuttingConsumption } from '../../utils/cuttingConsumption';
 import { Alert, Button, Checkbox, Input, InputNumber, Modal, Select, Table } from 'antd';
 import { finishedShelf, type PlannedTransfer } from '../../utils/productionStagePlan';
 import { connectBomGroup, readPiecePair, type BomRouteGroup, type IntermediateOutput, type StationPair } from '../../utils/bomGroupRoutes';
@@ -21,6 +23,7 @@ export default function BomGroupRouteEditor({ groups, routes, stations, save }: 
   const [intermediate, setIntermediate] = useState<IntermediateOutput>({ name: '', quantity: 0, to: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [cutting,setCutting] = useState<CuttingConsumption>();
   const [openedSnapshot, setOpenedSnapshot] = useState('');
   const group = groups.find(g => g.raw.key === key);
   const destinations = [...stations, { value: finishedShelf, label: 'قفسهٔ خروجی' }];
@@ -39,6 +42,7 @@ export default function BomGroupRouteEditor({ groups, routes, stations, save }: 
     setCommonPath([]);
     const existing = routes.find(r => r.bomGroup === g.raw.key && r.bomIntermediate);
     setHasIntermediate(!!existing);
+    setCutting(existing?.cuttingConsumption ? {...existing.cuttingConsumption,basis:'patterns'} : undefined);
     setIntermediate(existing ? { name: existing.state, quantity: existing.perItem, to: existing.to }
       : { name: 'تکه‌های برش اول ' + g.raw.name, quantity: 0, to: '' });
   }
@@ -58,6 +62,11 @@ export default function BomGroupRouteEditor({ groups, routes, stations, save }: 
     setBusy(true);
     try {
       const next = connectBomGroup(routes, group, receiver, pairs, hasIntermediate ? intermediate : undefined);
+      if (hasIntermediate && cutting) {
+        const totals=cuttingConsumption(cutting,1);
+        const route=next.find(r=>r.bomGroup===group.raw.key && r.bomIntermediate)!;
+        route.cuttingConsumption=cutting; route.perItem=totals.pieces;
+      }
       if (await save(next)) setOpen(false);
       else setError('مسیرها ذخیره نشدند. مبدأ، مقصد و حلقه‌های احتمالی را بررسی کنید.');
     } catch (e) {
@@ -100,6 +109,8 @@ export default function BomGroupRouteEditor({ groups, routes, stations, save }: 
               onChange={to => setIntermediate(prev => ({ ...prev, to }))} /></label>
             <p className="md:col-span-3 text-gray-600">مثلاً ۱۰ تکه برای هر کیف. تعداد قطعات خروجی لیزر از شناسنامه خوانده می‌شود.</p>
           </div>}
+          {hasIntermediate && cutting && <CuttingPatternEditor pieces={groups.flatMap(g=>g.pieces.map(p=>({value:p.key,label:p.name,group:JSON.parse(g.raw.key)[0]})))} materials={groups.map(g=>({value:JSON.parse(g.raw.key)[0],label:g.raw.name}))} defaultGroup={group ? JSON.parse(group.raw.key)[0] : undefined} value={cutting} onChange={setCutting} disabled={busy}/>}
+          {hasIntermediate && !cutting && <Button disabled={busy} onClick={()=>setCutting({basis:'patterns',patterns:[],standardAreaMm2:0,wastePercent:0})}>تعریف الگوهای مصرف چرم</Button>}
           <div className="rounded-lg border p-3 space-y-2">
             <label className="block">مسیر مشترک قطعات، به ترتیب عبور
               <Select mode="multiple" className="w-full" disabled={busy} value={commonPath}

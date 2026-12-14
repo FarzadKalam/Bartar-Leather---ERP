@@ -9,8 +9,10 @@ import {
   syncOpeningBalanceTransfersForInventoryRows,
 } from '../utils/productOpeningInventory';
 
+import { assertIncomingBundleShelves } from '../utils/manualStockMovements';
+
 type Row = Record<string, any>;
-type Filter = { type: 'eq' | 'is' | 'in'; column: string; value: any };
+type Filter = { type: 'eq' | 'is' | 'in' | 'gt'; column: string; value: any };
 
 const tests: Array<{ name: string; fn: () => Promise<void> | void }> = [];
 const runTest = (name: string, fn: () => Promise<void> | void) => {
@@ -27,6 +29,11 @@ class MockQuery {
     private readonly mode: 'select' | 'insert' | 'upsert' | 'update' | 'delete',
     private readonly payload?: any,
   ) {}
+
+  gt(column: string, value: number) {
+    this.filters.push({ type: 'gt', column, value });
+    return this;
+  }
 
   eq(column: string, value: any) {
     this.filters.push({ type: 'eq', column, value });
@@ -113,6 +120,7 @@ class MockQuery {
 
   private executeSelect() {
     let rows = this.db.getTable(this.table).filter((row) => this.filters.every((filter) => {
+      if (filter.type === 'gt') return row?.[filter.column] > filter.value;
       if (filter.type === 'eq') return row?.[filter.column] === filter.value;
       if (filter.type === 'in') return (filter.value || []).includes(row?.[filter.column]);
       return (row?.[filter.column] ?? null) === filter.value;
@@ -179,6 +187,7 @@ class MockSupabase {
     const updated: Row[] = [];
     target.forEach((row, index) => {
       const matches = filters.every((filter) => {
+        if (filter.type === 'gt') return row?.[filter.column] > filter.value;
         if (filter.type === 'eq') return row?.[filter.column] === filter.value;
         if (filter.type === 'in') return (filter.value || []).includes(row?.[filter.column]);
         return (row?.[filter.column] ?? null) === filter.value;
@@ -196,6 +205,7 @@ class MockSupabase {
     for (let index = target.length - 1; index >= 0; index -= 1) {
       const row = target[index];
       const matches = filters.every((filter) => {
+        if (filter.type === 'gt') return row?.[filter.column] > filter.value;
         if (filter.type === 'eq') return row?.[filter.column] === filter.value;
         if (filter.type === 'in') return (filter.value || []).includes(row?.[filter.column]);
         return (row?.[filter.column] ?? null) === filter.value;
@@ -207,6 +217,30 @@ class MockSupabase {
     return deleted.reverse();
   }
 }
+
+runTest('bundle shelf conflicts block adjustments, opening balances and purchases before writes', async () => {
+  const product_inventory = [{ product_id: 'p', bundle_id: '3000', shelf_id: '40', stock: 125000 }];
+  const db = new MockSupabase({ product_inventory, stock_transfers: [], products: [] });
+  const supabase = db as any;
+  const row = { voucherType: 'stock_adjustment', bundleId: '3000', toShelfId: 'other', qtyMain: 125000 };
+  await assert.rejects(assertIncomingBundleShelves(supabase, [row]), /قفسه/);
+  await assertIncomingBundleShelves(supabase, [{ ...row, toShelfId: '40' }]);
+  await assert.rejects(assertIncomingBundleShelves(supabase, [row, { ...row, toShelfId: '40' }]), /قفسه/);
+  await assert.rejects(persistProductOpeningInventory({
+    supabase, productId: 'p', productMainUnit: 'عدد', userId: 'u',
+    rows: [{ shelf_id: 'other', bundle_id: '3000', stock: 1 }],
+  }), /قفسه/);
+  await assert.rejects(applyInvoiceFinalizationInventory({
+    supabase, moduleId: 'purchase_invoices', recordId: 'i', previousStatus: 'created',
+    nextStatus: 'completed', userId: 'u',
+    invoiceItems: [{ product_id: 'p', shelf_id: 'other', bundle_id: '3000', quantity: 1 }],
+  }), /قفسه/);
+  assert.equal(db.getTable('stock_transfers').length, 0);
+  assert.equal(db.getTable('product_inventory').length, 1);
+  db.getTable('product_inventory').push({ ...product_inventory[0], shelf_id: 'other' });
+  await assert.rejects(assertIncomingBundleShelves(supabase, [{ ...row, voucherType: 'incoming' }]), /قفسه/);
+  await assertIncomingBundleShelves(supabase, [{ ...row, qtyMain: 0 }]);
+});
 
 runTest('opening inventory updates shelf stock, product stock, and transfer log', async () => {
   const supabase = new MockSupabase({

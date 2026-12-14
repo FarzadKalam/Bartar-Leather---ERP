@@ -1,0 +1,50 @@
+import * as assert from 'node:assert/strict';
+import { remainingReceipt, workerAction, workerDueLabel, workerReceiptCommand } from '../utils/workerPortal';
+import { receiptTotals, type ProductionReceipt } from '../utils/productionReceiptModel';
+import {workerTaskOutputs,workerOutputProgress,workerOutputCommand,type WorkerTaskContext} from '../utils/workerTask';
+
+const receipt: ProductionReceipt = { id:'r', number:2, order_id:'o', order_name:'بایگان',stage_name:'برش اول',status:'partial',revision:2,
+  sender_name:'انباردار',receiver_name:'برش‌کار',can_send:false,can_receive:true,can_proxy:false,events:[],
+  lines:[{id:'leather',product_name:'چرم',unit:'فوت مربع',sent:8,received:6},{id:'lock',product_name:'قفل',unit:'عدد',sent:7,received:0}] };
+assert.deepEqual(remainingReceipt(receipt),{leather:2,lock:7});
+const command=workerReceiptCommand(receipt,remainingReceipt(receipt),'retry-key');
+assert.equal(command.request_key,'retry-key'); assert.equal(command.action,'receive'); assert.equal(command.revision,2);
+assert.equal(workerAction({...receipt,can_receive:false,can_proxy:true}),null,'manager proxy is not a personal action');
+assert.equal(workerAction({...receipt,returned_at:'2026-11-23'}),null);
+assert.equal(workerAction({...receipt,status:'received'}),null);
+assert.throws(()=>workerReceiptCommand({...receipt,can_receive:false},{leather:2},'key'));
+const invalidQuantities:Record<string,number>[]=[{leather:3},{leather:-1},{lock:0.5},{leather:0,lock:0},{other:1},{leather:NaN,lock:1}];
+for (const quantities of invalidQuantities) {
+  assert.throws(()=>workerReceiptCommand(receipt,quantities,'key'));
+}
+const totals=receiptTotals(receipt.lines,command.quantities);
+assert.equal(totals.length,2); assert.equal(totals.find(t=>t.unit==='عدد')?.accepting,7);
+assert.equal(totals.find(t=>t.unit==='فوت مربع')?.accepting,2);
+assert.deepEqual(workerReceiptCommand({...receipt,status:'draft',can_send:true},{},'s').quantities,{});
+const today=new Date(2026,10,23,12);
+assert.equal(workerDueLabel(new Date(2026,10,23).toISOString(),today),'امروز');
+assert.equal(workerDueLabel(new Date(2026,10,22).toISOString(),today),'عقب‌افتاده');
+assert.equal(workerDueLabel(null,today),'بدون موعد');
+console.log('PASS worker commands: personal permissions, remaining amounts, separate units, validation and due dates.');
+
+const context:WorkerTaskContext={task:{id:'laser',name:'لیزر',production_shelf_id:'s',person_name:'لیزرکار',has_assignee:true},orderId:'o',orderName:'بایگان',quantity:7,
+ tasks:[{id:'skiver',name:'لویس',production_shelf_id:'skive-s',person_name:'مسئول لویس',has_assignee:true},{id:'packer',name:'بسته‌بندی',production_shelf_id:'pack-s',person_name:'مسئول بسته‌بندی',has_assignee:true}],
+ stages:[{id:'laser',name:'لیزر',materialRoutes:[{id:'ch1',from:'laser',to:'skive',state:'CH1',unit:'عدد',perItem:2,mode:'piece',material:'["leather","ch1"]',materialName:'چرم'},
+ {id:'ch2',from:'laser',to:'pack',state:'CH2',unit:'عدد',perItem:12,mode:'piece',material:'["leather","ch2"]',materialName:'چرم'}]},{id:'skive',name:'لویس'},{id:'pack',name:'بسته‌بندی'}],
+ receipts:[],materials:[],bundles:[],onHold:false,orderComplete:false,canSubmit:true,canComplete:true};
+let outputRows=workerTaskOutputs(context).rows;assert.deepEqual(outputRows.map(r=>r.planned),[14,84]);
+assert.deepEqual(outputRows.map(r=>r.destination?.person_name),['مسئول لویس','مسئول بسته‌بندی']);
+const outputCommand=workerOutputCommand(context,Object.fromEntries(outputRows.map(r=>[r.key,r.remaining])),{},'output-key');
+assert.deepEqual(outputCommand.rows,[{route_id:'ch1',quantity:14},{route_id:'ch2',quantity:84}]);
+assert.throws(()=>workerOutputCommand(context,{[outputRows[0].key]:15},{},'output-key'));
+assert.throws(()=>workerOutputCommand(context,{[outputRows[0].key]:0.5},{},'output-key'));
+context.receipts=[{...receipt,id:'out1',source_task_id:'laser',destination_task_id:'skiver',route_id:'ch1',route_quantity:6,
+ lines:[{id:'piece',product_name:'CH1',unit:'عدد',sent:6,received:4}]},{...receipt,id:'out2',source_task_id:'laser',destination_task_id:'packer',route_id:'ch2',route_quantity:36,
+ lines:[{id:'piece2',product_name:'CH2',unit:'عدد',sent:36,received:36}]}];
+outputRows=workerTaskOutputs(context).rows;assert.deepEqual(outputRows.map(r=>r.remaining),[8,48]);
+assert.deepEqual(workerOutputProgress(outputRows,7),{sentProducts:3,acceptedProducts:2});
+context.receipts.push({...context.receipts[0],id:'draft',status:'draft',route_quantity:8,lines:[{id:'draft-p',product_name:'CH1',unit:'عدد',sent:8,received:0}]});
+outputRows=workerTaskOutputs(context).rows;assert.equal(outputRows[0].remaining,0);assert.equal(outputRows[0].drafted,8);
+assert.deepEqual(workerOutputProgress(outputRows,7),{sentProducts:3,acceptedProducts:2},'drafts are not completed work');
+context.tasks[0].has_assignee=false;assert.ok(workerTaskOutputs(context).rows[0].issue);
+console.log('PASS worker task counts: 14/84 pieces, split destinations, 3 sent vs 2 accepted products, partial remainder and drafts excluded from completion.');

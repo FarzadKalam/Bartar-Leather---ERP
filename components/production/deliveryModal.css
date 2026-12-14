@@ -27,3 +27,22 @@
   .production-delivery-modal.ant-modal { max-width: calc(100% - 16px); top: 8px; }
   .production-delivery-modal .ant-modal-content { padding: 12px; max-height: calc(100dvh - 16px); }
 }
+
+/* Companion forms use labeled vertical records rather than clipped desktop columns. */
+@media(max-width:600px){
+.production-delivery-content .ant-card-body{padding:10px!important}
+.production-delivery-content .ant-table-wrapper table,.production-delivery-content .ant-table-tbody,.production-delivery-content .ant-table-tbody>tr,.production-delivery-content .ant-table-tbody>tr>td{display:block!important;width:100%!important;min-width:0!important;max-width:100%!important}
+.production-delivery-content .ant-table-thead,.production-delivery-content colgroup{display:none!important}
+.production-delivery-content .ant-table-tbody>tr{margin:12px 0;border:1px solid #c8dbd0;border-radius:14px;background:white;padding:10px;box-sizing:border-box}
+.production-delivery-content .ant-table-tbody>tr>td{position:static!important;box-sizing:border-box;padding:10px 4px!important;text-align:right!important;white-space:normal!important;overflow-wrap:anywhere}
+.production-delivery-content td[data-mobile-label]:not([data-mobile-label=""])::before{content:attr(data-mobile-label);display:block;font-weight:700;color:#335b49;margin-bottom:8px}
+.production-delivery-content .ant-table-container,.production-delivery-content .ant-table-content{overflow:visible!important}
+.production-delivery-content .ant-input-number,.production-delivery-content .ant-select{width:100%!important;min-width:0!important}
+.production-delivery-content .ant-input-number input{min-height:44px;font-size:18px}
+.production-delivery-content .ant-select-selection-item{white-space:normal!important;height:auto!important;line-height:1.8!important}
+.production-delivery-content .ant-select-selector{height:auto!important;min-height:44px}
+.production-delivery-content .flex{flex-wrap:wrap;min-width:0}
+.production-delivery-content .min-w-max{min-width:0!important;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.production-delivery-content .min-w-max>button{clip-path:none!important;min-width:0!important;margin:0!important;border-radius:12px;min-height:48px}
+.production-delivery-content .overflow-auto{overflow:visible!important}
+}

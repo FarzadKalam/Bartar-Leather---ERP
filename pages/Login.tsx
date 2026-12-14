@@ -53,7 +53,7 @@ const Login = () => {
       if (error) throw error;
 
       message.success('خوش آمدید! در حال ورود...');
-      navigate('/');
+      navigate(new URLSearchParams(window.location.search).get('portal')==='work'?'/work':'/');
     } catch (error: any) {
       if (isNetworkError(error)) {
         message.error('Cannot reach auth server. Check internet/VPN and Supabase server.');
