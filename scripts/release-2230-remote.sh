@@ -61,7 +61,14 @@ SELECT to_regprocedure('public.invoice_inventory_atomic()') IS NOT NULL
    AND to_regclass('public.production_lines') IS NOT NULL
    AND to_regprocedure('public.stage_supply_unit_factor(text,text)') IS NOT NULL
    AND to_regprocedure('public.stage_material_requirement(uuid,uuid)') IS NOT NULL
+   AND obj_description('public.stage_material_requirement(uuid,uuid)'::regprocedure,'pg_proc')='ERP 2.22.7 stage supply delivery'
    AND to_regprocedure('public.stage_material_remaining(uuid,uuid)') IS NOT NULL
+   AND to_regprocedure('public.stage_supply_origin(uuid,uuid)') IS NOT NULL
+   AND to_regprocedure('public.allocate_stage_surplus(jsonb)') IS NOT NULL
+   AND to_regprocedure('public.complete_production_variant(jsonb)') IS NOT NULL
+   AND to_regclass('public.worker_material_cases') IS NOT NULL
+   AND to_regclass('public.production_cutting_conversions') IS NOT NULL
+   AND to_regclass('public.stage_material_allocations') IS NOT NULL
    AND to_regprocedure('public.stage_supply_lots(uuid,uuid)') IS NOT NULL
    AND to_regprocedure('public.stage_supply_plan(uuid,uuid)') IS NOT NULL
    AND to_regprocedure('public.stage_receipt_supply(uuid)') IS NOT NULL
@@ -89,7 +96,7 @@ stage_status 'backup and validate'
 backup_dir=$(
   umask 077
   mkdir -p -- "$HOME/backups"
-  mktemp -d "$HOME/backups/pre-2227-XXXXXX"
+  mktemp -d "$HOME/backups/pre-2230-XXXXXX"
 )
 (
   umask 077
@@ -109,15 +116,15 @@ backup_dir=$(
 stage_status 'database and frontend backups verified'
 
 stage_status 'verify inactive copy'
-release_dir=$(mktemp -d "$deploy_root/releases/$(date -u +%Y%m%d%H%M%S)-2227-XXXXXX")
+release_dir=$(mktemp -d "$deploy_root/releases/$(date -u +%Y%m%d%H%M%S)-2230-XXXXXX")
 cp -R -- "$dist/." "$release_dir"
 chmod -R u=rwX,go=rX "$release_dir"
 verify_files "$release_dir" || fail 'The inactive release differs from the approved CI manifest'
 
 migration_status() {
   psql_db -At <<'SQL'
-SELECT CASE coalesce(obj_description('public.stage_material_requirement(uuid,uuid)'::regprocedure, 'pg_proc'), '')
-  WHEN 'ERP 2.22.7 stage supply delivery' THEN 'installed'
+SELECT CASE coalesce(obj_description('public.guard_stage_supply_send()'::regprocedure, 'pg_proc'), '')
+  WHEN 'ERP 2.23.0 stage surplus' THEN 'installed'
   WHEN '' THEN 'absent'
   ELSE 'unknown'
 END;

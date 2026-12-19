@@ -22,12 +22,15 @@ export default function StageMaterialSupply({taskId,canAllocate=true,online=true
  return <Card className="my-3" dir="rtl"><div className="flex flex-wrap items-center justify-between gap-2 mb-3"><strong>مواد موجود در این مرحله</strong><Button disabled={!!busy||!online} onClick={()=>void refresh()}>تازه‌سازی موجودی</Button></div>
   {error&&<Alert type="error" message={error}/>} {success&&<Alert type="success" role="status" message={success}/>}
   <Spin spinning={loading}>{items.map(item=><article key={item.product_id} className="rounded-lg border p-3 my-3">
-   <strong>{item.name}</strong><p>ماندهٔ نیاز این سفارش: {workerNumber(item.remaining)} {item.unit}</p>
+   <strong>{item.name}</strong>
+   <p>نیاز کل {workerNumber(item.required)} · ماندهٔ نیاز این سفارش {workerNumber(item.remaining)} {item.unit}</p>
+   {item.consumed!=null&&<p>مصرف ثبت‌شده {workerNumber(item.consumed)} {item.unit}</p>}
    <p>موجودی این سفارش در مرحله: {workerNumber(item.own_stock)} | ماندهٔ آزاد سفارش‌های دیگر: {workerNumber(item.reusable_stock)} {item.unit}</p>
+   {item.own_free!=null&&<p>ماندهٔ قابل تخصیص به سفارش بعدی {workerNumber(item.own_free)} {item.unit}</p>}
    {(item.in_transit>0||item.drafted>0)&&<p>در راه: {workerNumber(item.in_transit)} | پیش‌نویس تحویل: {workerNumber(item.drafted)} {item.unit}</p>}
    <p><strong>{item.shortage>0?`کسری برای درخواست از انبار: ${workerNumber(item.shortage)} ${item.unit}`:'تحویل تازه از انبار لازم نیست.'}</strong></p>
    {item.can_allocate>0&&<><p>ابتدا ماندهٔ آزاد را به این سفارش اختصاص دهید تا قابل مصرف شود.</p><label>مقدار استفاده از مانده ({item.unit}) <InputNumber aria-label={`تخصیص ${item.name}`} min={0} max={item.can_allocate} precision={['عدد','بسته'].includes(item.unit)?0:6} value={amounts[item.product_id]} disabled={disabled||!!busy||!canAllocate||!online} onChange={v=>setAmounts(a=>({...a,[item.product_id]:Number(v||0)}))}/></label><Button className="m-2" loading={busy===item.product_id} disabled={disabled||!!busy||!canAllocate||!online||loading||!!error||!(amounts[item.product_id]>0)} onClick={()=>void useStock(item)}>استفاده از ماندهٔ موجود</Button></>}
   </article>)}{!loading&&!error&&!items.length&&<p>نیاز مستقیم به مواد خام برای این مرحله تعریف نشده است.</p>}</Spin>
-  <p className="text-sm">موجودی سفارش‌های دیگر فقط پس از کنارگذاشتن نیاز همان سفارش قابل استفاده است. با تخصیص، قابل‌استفاده‌بودن مانده برای این کار را تأیید می‌کنید؛ برای چرم، جا شدن الگو روی مانده را هم بررسی کنید. تحویل بیش از کسری، تأیید جداگانهٔ مدیر می‌خواهد.</p>
+  <p className="text-sm">مصرف جدا از تحویل ثبت می‌شود. پس از کنارگذاشتن نیاز هر سفارش، ماندهٔ آزاد برای سفارش بعدی قابل تخصیص است. پیش از تخصیص، مقدار و برای چرم، جا شدن الگو را بررسی کنید. اگر موجودی واقعی با مقدار ثبت‌شده تفاوت دارد، از «شمارش و بررسی اختلاف موجودی» استفاده کنید.</p>
  </Card>;
 }

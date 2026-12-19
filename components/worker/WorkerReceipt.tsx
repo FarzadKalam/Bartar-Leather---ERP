@@ -42,6 +42,7 @@ export default function WorkerReceipt({receipt,receipts=[receipt],supplyGateway,
   {!online&&<Alert type="warning" message="اینترنت قطع است؛ تأیید پس از اتصال امکان‌پذیر است."/>}
   {!canConfirm&&<Alert type="warning" message="مجوز تأیید برای حساب شما فعال نیست. از مدیر بخواهید دسترسی ثبت در وظایف یا تولید را فعال کند."/>}
   {receiving&&<p>اقلام زیر را بررسی کنید. اگر مقدارها درست است، «کامل تحویل گرفتم» را بزنید.</p>}
+  {receiving&&!receipt.source_task_id&&<p>مقدار واقعی تحویل را ثبت کنید. مصرف مواد جداگانه ثبت می‌شود و مانده در موجودی مرحله می‌ماند.</p>}
   {warehouseDrafts.map(r=><div key={r.id}>
    {receipts.length>1&&<strong>بررسی رسید {workerNumber(r.number)}</strong>}
    <StageSupplyApproval receiptId={r.id} manager={r.can_proxy} disabled={busy||!online||uncertain}

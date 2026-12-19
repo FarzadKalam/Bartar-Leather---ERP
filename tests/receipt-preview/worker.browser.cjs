@@ -23,7 +23,7 @@ const assert = require('node:assert/strict');
     await portal.getByRole('button',{name:'مشاهدهٔ رسید و تحویل'}).click();
     assert.equal(await portal.locator('.worker-line').count(),3);
     assert.equal(await portal.locator('input').count(),0,'full delivery needs no quantity entry');
-    const shortage = 'تحویل بیشتر از کسری مجاز نیست';
+    const shortage = 'موجودی بستهٔ مبدأ کافی نیست';
     await page.route('**/api/rpc', route=>route.fulfill({json:{data:null,error:{code:'P0001',message:shortage}}}),{times:1});
     await portal.getByRole('button',{name:'مقادیر بالا را تحویل دادم'}).click();
     await portal.getByText(shortage,{exact:true}).waitFor();

@@ -12,6 +12,25 @@ import { workerPreview } from '../fixtures/workerPreview.mjs';
 import { workerFlowPreview } from '../fixtures/workerFlowPreview.mjs';
 import { stageSupplyPreview } from '../fixtures/stageSupplyPreview.mjs';
 import { receiptDatabase } from '../fixtures/productionReceiptDatabase.mjs';
+async function installSupplyPreview(fixture,scenario){
+  const {db}=fixture;
+  const next=await stageSupplyPreview(fixture);
+  await installHistory(db);
+  for(const name of ['20261203_pattern_materials','20261209_production_progress','20261210_worker_material_cases',
+    '20261211_production_station_inventory','20261212_station_material_batches',
+    '20261220_stage_supply_delivery','20261221_stage_supply_surplus']){
+    await db.exec(await readFile(new URL('../../migrations/'+name+'.sql',import.meta.url),'utf8'));
+  }
+  if(scenario==='unknown'){
+    await db.query("update production_orders set production_stages_draft='[]' where id=$1",[next.order]);
+  }else if(scenario==='covered'){
+    // An earlier order left two units of reusable stock in the station.
+    await db.query("update production_orders set production_stages_draft=jsonb_set(production_stages_draft,'{0,materialRoutes,0,perItem}','2') where id=$1",[next.order]);
+  }
+  fixture.ids.order=next.order;
+  fixture.ids.task=next.task;
+  return next;
+}
 const {planProductionReturn}=createRequire(import.meta.url)('../../.tmp-tests/utils/productionReturn.js');
 let fixture=await receiptDatabase();
 let queue=Promise.resolve();
@@ -32,17 +51,17 @@ const server=http.createServer((req,res)=>{
       else if(req.url==='/api/cutting'){await db.close();fixture=await receiptDatabase();await installCuttingConversion(fixture.db);stageOutputContext=null;cuttingContext=await cuttingPreview(fixture);data=true;}
       else if(req.url==='/api/worker'){await db.close();fixture=await workerPreview(await receiptDatabase());await installHistory(fixture.db);stageOutputContext=null;cuttingContext=null;data=true;}
       else if(req.url==='/api/workerFlow'){await db.close();fixture=await receiptDatabase();await workerFlowPreview(fixture);await installHistory(fixture.db);stageOutputContext=null;cuttingContext=null;data=true;}
-      else if(req.url==='/api/warehouseDraft'){
+      else if(req.url==='/api/warehouseDraft'||req.url==='/api/stageSupply'){
         await db.close();
         fixture=await receiptDatabase();
-        const next=await stageSupplyPreview(fixture);
-        await installHistory(fixture.db);
-        await fixture.db.exec(await readFile(new URL('../../migrations/20261220_stage_supply_delivery.sql',import.meta.url),'utf8'));
-        const receipt=await next.warehouse(next.order,next.task,12);
+        const next=await installSupplyPreview(fixture,body.scenario);
         stageOutputContext=null;cuttingContext=null;
-        data={receipt:receipt.id,product:fixture.ids.product};
+        data={task:next.task,order:next.order};
+        if(req.url==='/api/warehouseDraft'){
+          const receipt=await next.warehouse(next.order,next.task,12);
+          data={...data,receipt:receipt.id,product:fixture.ids.product};
+        }
       }
-      else if(req.url==='/api/stageSupply'){await db.close();fixture=await receiptDatabase();const next=await stageSupplyPreview(fixture);await installHistory(fixture.db);for(const name of ['20261203_pattern_materials','20261209_production_progress','20261210_worker_material_cases','20261211_production_station_inventory','20261212_station_material_batches'])await fixture.db.exec(await readFile(new URL('../../migrations/'+name+'.sql',import.meta.url),'utf8'));fixture.ids.order=next.order;fixture.ids.task=next.task;stageOutputContext=null;cuttingContext=null;data={task:next.task,order:next.order};}
       else if(req.url==='/api/query'){
         if(body.table==='profiles') data=(await db.query('select full_name from profiles where id=$1',[body.filters.id])).rows[0];
         else if(body.table==='product_inventory') data=(await db.query("select i.bundle_id,i.stock,jsonb_build_object('bundle_number',b.bundle_number,'system_code',b.system_code) product_bundles from product_inventory i join product_bundles b on b.id=i.bundle_id where i.product_id=$1 and i.shelf_id=$2 and i.stock>0",[body.filters.product_id,body.filters.shelf_id])).rows;

@@ -41,7 +41,8 @@ export default function WorkerPreview() {
     setBusy(true); setError('');
     try {
       setActor(useFlow?'receiver':'sender'); selectActor(useFlow?'receiver':'sender');
-      const result = await api(useFlow?'workerFlow':deliveryPreview?'warehouseDraft':'worker');
+      const result = await api(useFlow?'workerFlow':deliveryPreview?'warehouseDraft':'worker',
+        deliveryPreview?{scenario:new URLSearchParams(location.search).get('delivery')}:{});
       if (result.error) throw new Error(result.error.message);
       setSupply(false);setFlow(useFlow);setReady(true); setRevision(value => value + 1);
     } catch (e: any) { setError(e.message); } finally { setBusy(false); }
@@ -56,6 +57,6 @@ export default function WorkerPreview() {
       {ready && <Select aria-label="حساب آزمایشی" value={actor} style={{ width:170 }} onChange={value=>{setActor(value);selectActor(value);}}
         options={flow?[{value:'sender',label:'برش‌کار'},{value:'receiver',label:'مسئول لیزر'},{value:'skiver',label:'مسئول لویس'},{value:'packer',label:'مسئول بسته‌بندی'}]:[{value:'sender',label:'انباردار'},{value:'receiver',label:'تحویل‌گیرنده'},{value:'other',label:'کاربر دیگر'},{value:'admin',label:'مدیر'}]} />}
     </aside>
-    {ready && <WorkerPortalView key={`${revision}:${actor}`} gateway={supply?supplyGateway:gateway} initialTab={flow||supply?'tasks':'receive'} />}
+    {ready && <WorkerPortalView key={`${revision}:${actor}`} gateway={supply||deliveryPreview?supplyGateway:gateway} initialTab={flow||supply?'tasks':'receive'} />}
   </>;
 }

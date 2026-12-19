@@ -12,8 +12,10 @@ type Props = {
   refreshKey?:number;
 };
 
-const needsApproval = (item:ReceiptSupplyItem) =>
-  item.shortage==null || item.requested>item.shortage+1e-9;
+// A zero shortage is a known route. Only a missing requirement still needs a manager.
+const needsApproval = (item:ReceiptSupplyItem) => item.shortage==null;
+const aboveShortage = (item:ReceiptSupplyItem) =>
+  item.shortage!=null && item.requested>item.shortage+1e-9;
 const pending = (item:ReceiptSupplyItem) => needsApproval(item) && !(item.approved>=item.requested);
 
 export default function StageSupplyApproval({
@@ -53,7 +55,7 @@ export default function StageSupplyApproval({
 
   async function approve(item:ReceiptSupplyItem){
     const reason=reasons[item.product_id]?.trim();
-    if(flight.current||busy||disabled||!manager||!reason||reason.length<5)return;
+    if(flight.current||busy||disabled||!manager||!pending(item)||!reason||reason.length<5)return;
     flight.current=true;
     const gen=generation.current;
     setBusy(true);
@@ -67,28 +69,31 @@ export default function StageSupplyApproval({
   }
 
   const compact=!!onReady;
-  const visible=compact?items.filter(needsApproval):items;
+  const visible=compact?items.filter(item=>needsApproval(item)||aboveShortage(item)):items;
   return <div className="space-y-2" aria-live="polite">
-    {busy&&<p>در حال بررسی کسری و تأیید مدیر…</p>}
+    {busy&&<p>در حال بررسی نیاز مرحله…</p>}
     {error&&<Alert type="error" message={error}/>}
+    {items.some(aboveShortage)&&<Alert type="info" message="تحویل بیش از کسری مجاز است."
+      description="پس از تأیید دریافت، مقدار تحویلی به موجودی مرحله اضافه می‌شود. مصرف جداگانه ثبت می‌شود و ماندهٔ آزاد را می‌توانید به سفارش بعدی اختصاص دهید."/>}
     {visible.map(item=><div className="rounded border p-3" key={item.product_id}>
       <strong>{item.name}</strong>
       <p>مقدار رسید {workerNumber(item.requested)} {item.unit}</p>
-      {item.shortage!=null?<p>کسری قابل تحویل {workerNumber(item.shortage)} {item.unit}</p>
+      {item.shortage!=null?<p>کسری فعلی مرحله {workerNumber(item.shortage)} {item.unit}</p>
         :<p>نیاز این ماده از مسیر سفارش قابل محاسبه نیست. شناسنامه را بررسی کنید.</p>}
-      {item.shortage!=null&&needsApproval(item)&&<p>مقدار اضافه {workerNumber(item.requested-item.shortage)} {item.unit}</p>}
+      {item.shortage!=null&&aboveShortage(item)&&<p>بیش از کسری {workerNumber(item.requested-item.shortage)} {item.unit}</p>}
       {item.required!=null&&<details>
         <summary>جزئیات محاسبهٔ کسری</summary>
         <p>نیاز کل {workerNumber(item.required)} · نیاز باقی‌مانده {workerNumber(item.remaining??0)}</p>
+        {item.consumed!=null&&<p>مصرف ثبت‌شده {workerNumber(item.consumed)} {item.unit}</p>}
         <p>موجودی سفارش {workerNumber(item.own_stock??0)} · قابل تخصیص از خط {workerNumber(item.reusable_stock??0)}</p>
         <p>در راه {workerNumber(item.in_transit??0)} · پیش‌نویس‌های دیگر {workerNumber(item.drafted??0)}</p>
       </details>}
       {needsApproval(item)&&(!pending(item)
         ?<Alert type="success" message="مدیر مقدار این رسید را تأیید کرده است. تأیید ارسال جداگانه لازم است."/>
         :<>
-          <Alert type="warning" message="برای ارسال، مقدار پیش‌نویس را اصلاح کنید یا تأیید مدیر بگیرید."/>
+          <Alert type="warning" message="برای ارسال، مسیر ماده را اصلاح کنید یا تأیید مدیر بگیرید."/>
           {manager&&<>
-            <label>دلیل تحویل اضافه برای {item.name}
+            <label>دلیل تأیید تحویل برای {item.name}
               <Input.TextArea value={reasons[item.product_id]||''} disabled={busy||disabled}
                 onChange={e=>setReasons({...reasons,[item.product_id]:e.target.value})}/>
             </label>
@@ -99,6 +104,6 @@ export default function StageSupplyApproval({
         </>)}
     </div>)}
     {items.some(pending)&&!manager&&<p>مدیر می‌تواند در بخش رسیدهای سفارش تولید، مقدار هر قلم را جداگانه تأیید کند. سپس وضعیت را تازه کنید.</p>}
-    {(visible.length>0||error)&&<Button disabled={busy||disabled} onClick={()=>void refresh()}>به‌روزرسانی کسری و تأیید مدیر</Button>}
+    {(visible.length>0||error)&&<Button disabled={busy||disabled} onClick={()=>void refresh()}>تازه‌سازی وضعیت تأمین</Button>}
   </div>;
 }

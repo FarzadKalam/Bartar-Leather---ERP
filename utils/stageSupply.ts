@@ -1,7 +1,11 @@
 import {supabase} from '../supabaseClient';
 import {receiptChangedEvent,receiptError} from './productionReceipts';
 
-export type StageSupplyItem={product_id:string;name:string;unit:string;required:number;remaining:number;own_stock:number;reusable_stock:number;in_transit:number;drafted:number;shortage:number;can_allocate:number};
+export type StageSupplyItem={
+  product_id:string;name:string;unit:string;required:number;remaining:number;
+  consumed:number;own_stock:number;own_free:number;reusable_stock:number;
+  in_transit:number;drafted:number;shortage:number;can_allocate:number;
+};
 export type AllocationCommand={task_id:string;product_id:string;quantity:number;request_key:string};
 export type ReceiptSupplyItem = Partial<StageSupplyItem> & {
   product_id:string; name:string; unit:string; requested:number; approved:number;
