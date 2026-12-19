@@ -1,4 +1,4 @@
-import type {ProductionReceipt} from './productionReceiptModel';
+import {pendingReceiptAmount,type ProductionReceipt} from './productionReceiptModel';
 export type ReceiptPart={key:string;name:string;perItem:number;unit:string};
 export type ReceiptGroup={id:string;receipts:ProductionReceipt[];first:ProductionReceipt};
 export function groupWorkerReceipts(receipts:ProductionReceipt[]):ReceiptGroup[]{
@@ -18,7 +18,7 @@ export function receiptKitSummary(receipts:ProductionReceipt[],amount:'sent'|'re
   if(!line.kit_key||!totals.has(line.kit_key))return null;
   const part=recipe.find(p=>p.key===line.kit_key)!;
   if(line.unit!==part.unit)return null;
-  const quantity=proposed?Number(proposed[line.id]??0):amount==='pending'?Number(line.sent)-Number(line.received):Number(line[amount]);
+  const quantity=proposed?Number(proposed[line.id]??0):amount==='pending'?pendingReceiptAmount(line):Number(line[amount]);
   if(!Number.isFinite(quantity)||quantity<0)return null;
   totals.set(part.key,totals.get(part.key)!+quantity);
  }

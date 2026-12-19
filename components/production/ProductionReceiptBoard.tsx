@@ -3,7 +3,7 @@ import StageSupplyApproval from './StageSupplyApproval';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, Empty, Input, InputNumber, Modal, Space, Tag } from 'antd';
 import { listReceipts, receiptAction, receiptChangedEvent } from '../../utils/productionReceipts';
-import { receiptTotals, validateReceiptAmounts, type ProductionReceipt } from '../../utils/productionReceiptModel';
+import { pendingReceiptAmount, receiptTotals, validateReceiptAmounts, type ProductionReceipt } from '../../utils/productionReceiptModel';
 
 const labels = { draft: 'پیش‌نویس؛ بدون اثر بر موجودی', sent: 'در انتظار دریافت', partial: 'دریافت ناقص؛ مانده باز است', received: 'دریافت کامل', cancelled: 'لغوشده' };
 const number = (n: number) => Number(n).toLocaleString('fa-IR', { maximumFractionDigits: 6 });
@@ -70,14 +70,14 @@ export default function ProductionReceiptBoard({ orderIds, onChanged, taskId, di
           : 'مقدار دریافت این نوبت را خودتان وارد کنید. ماندهٔ تأییدنشده جدا می‌ماند و به موجودی قابل‌مصرف مقصد اضافه نمی‌شود.'} />
         <p>تحویل‌دهنده: {selected.sender_name} | تحویل‌گیرنده: {selected.receiver_name}</p>
         {selected.status==='draft'&&!selected.source_task_id&&<StageSupplyApproval receiptId={selected.id} manager={selected.can_proxy} disabled={loading}/>}
-        {['sent','partial'].includes(selected.status) && <Button disabled={loading||(!selected.can_receive&&!selected.can_proxy)} onClick={()=>setQuantities(Object.fromEntries(selected.lines.map(l=>[l.id,Math.max(0,Number(l.sent)-Number(l.received))])))}>پرکردن تمام مانده‌های این فرم</Button>}
+        {['sent','partial'].includes(selected.status) && <Button disabled={loading||(!selected.can_receive&&!selected.can_proxy)} onClick={()=>setQuantities(Object.fromEntries(selected.lines.map(l=>[l.id,pendingReceiptAmount(l)])))}>پرکردن تمام مانده‌های این فرم</Button>}
         {selected.lines.map(line => <div key={line.id} className="rounded-lg border p-3">
           <strong>{line.product_name}</strong><p className="text-xs my-1">بستهٔ مبدأ: {line.source_label || 'بدون شماره'} | بستهٔ مقصد: {line.target_label || 'پس از دریافت ایجاد می‌شود'}</p>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
             <div>{selected.status === 'draft' ? 'مقدار پیش‌نویس' : 'ارسال‌شده'}<p>{number(line.sent)} {line.unit}</p></div>
             <div>دریافت تأییدشده<p>{number(line.received)} {line.unit}</p></div>
-            <div>ماندهٔ در انتظار دریافت<p>{number(Number(line.sent)-Number(line.received))} {line.unit}</p></div>
-            {['sent','partial'].includes(selected.status) && <label>دریافت این نوبت ({line.unit})<InputNumber aria-label={`دریافت ${line.product_name}`} className="w-full" min={0} max={Number(line.sent)-Number(line.received)}
+            <div>ماندهٔ در انتظار دریافت<p>{number(pendingReceiptAmount(line))} {line.unit}</p></div>
+            {['sent','partial'].includes(selected.status) && <label>دریافت این نوبت ({line.unit})<InputNumber aria-label={`دریافت ${line.product_name}`} className="w-full" min={0} max={pendingReceiptAmount(line)}
               disabled={loading || (!selected.can_receive && !selected.can_proxy)} value={quantities[line.id] ?? null}
               onChange={v => setQuantities(q => ({ ...q, [line.id]: Number(v || 0) }))} /></label>}
           </div>

@@ -55,9 +55,26 @@ psql_db() {
 prerequisites=$(psql_db -At <<'SQL'
 SELECT to_regprocedure('public.invoice_inventory_atomic()') IS NOT NULL
    AND to_regprocedure('public.invoice_stock_delta(uuid,uuid,uuid,numeric)') IS NOT NULL
+   AND to_regprocedure('public.check_purchase_bundle_location(uuid,uuid)') IS NOT NULL
+   AND to_regprocedure('public.production_route_materials(jsonb,jsonb)') IS NOT NULL
+   AND to_regprocedure('pg_catalog.trim_scale(numeric)') IS NOT NULL
+   AND to_regclass('public.production_lines') IS NOT NULL
    AND to_regprocedure('public.stage_supply_unit_factor(text,text)') IS NOT NULL
+   AND to_regprocedure('public.stage_material_requirement(uuid,uuid)') IS NOT NULL
+   AND to_regprocedure('public.stage_material_remaining(uuid,uuid)') IS NOT NULL
+   AND to_regprocedure('public.stage_supply_lots(uuid,uuid)') IS NOT NULL
+   AND to_regprocedure('public.stage_supply_plan(uuid,uuid)') IS NOT NULL
+   AND to_regprocedure('public.stage_receipt_supply(uuid)') IS NOT NULL
+   AND to_regprocedure('public.approve_stage_supply_extra(uuid,uuid,text)') IS NOT NULL
+   AND to_regclass('public.stage_supply_overrides') IS NOT NULL
    AND to_regprocedure('public.submit_mobile_invoice(jsonb)') IS NOT NULL
    AND to_regclass('public.mobile_invoice_requests') IS NOT NULL
+   AND EXISTS (
+     SELECT 1 FROM pg_trigger
+     WHERE tgrelid = 'public.production_receipts'::regclass
+       AND tgname = 'guard_stage_supply_send' AND tgenabled IN ('O', 'A')
+       AND tgfoid = to_regprocedure('public.guard_stage_supply_send()')
+   )
    AND EXISTS (
      SELECT 1 FROM pg_trigger
      WHERE tgrelid = 'public.purchase_invoices'::regclass
@@ -66,13 +83,13 @@ SELECT to_regprocedure('public.invoice_inventory_atomic()') IS NOT NULL
    );
 SQL
 )
-[[ "$prerequisites" == t ]] || fail 'The production purchase migration prerequisites are missing'
+[[ "$prerequisites" == t ]] || fail 'The stage supply or purchase prerequisites are missing'
 
 stage_status 'backup and validate'
 backup_dir=$(
   umask 077
   mkdir -p -- "$HOME/backups"
-  mktemp -d "$HOME/backups/pre-2226-XXXXXX"
+  mktemp -d "$HOME/backups/pre-2227-XXXXXX"
 )
 (
   umask 077
@@ -89,39 +106,46 @@ backup_dir=$(
     sha256sum database.dump frontend.tar.gz > backup.sha256
   )
 )
-printf 'Verified database and frontend backup in %s\n' "$backup_dir"
+stage_status 'database and frontend backups verified'
 
 stage_status 'verify inactive copy'
-release_dir=$(mktemp -d "$deploy_root/releases/$(date -u +%Y%m%d%H%M%S)-2226-XXXXXX")
+release_dir=$(mktemp -d "$deploy_root/releases/$(date -u +%Y%m%d%H%M%S)-2227-XXXXXX")
 cp -R -- "$dist/." "$release_dir"
 chmod -R u=rwX,go=rX "$release_dir"
 verify_files "$release_dir" || fail 'The inactive release differs from the approved CI manifest'
 
 migration_status() {
-  psql_db -Atc "SELECT to_regprocedure('public.check_purchase_bundle_location(uuid,uuid)') IS NOT NULL"
+  psql_db -At <<'SQL'
+SELECT CASE coalesce(obj_description('public.stage_material_requirement(uuid,uuid)'::regprocedure, 'pg_proc'), '')
+  WHEN 'ERP 2.22.7 stage supply delivery' THEN 'installed'
+  WHEN '' THEN 'absent'
+  ELSE 'unknown'
+END;
+SQL
 }
 
 case "$(migration_status)" in
-  t)
-    stage_status 'test installed migration with rollback'
-    psql_db -f - < "$stage/preflight-installed.sql"
-    ;;
-  f)
+  installed) stage_status 'stage supply migration already installed' ;;
+  absent)
     stage_status 'test candidate migration with rollback'
     psql_db -f - < "$stage/preflight.sql"
     [[ "$(readlink -f -- "$current")" == "$previous" ]] || fail 'Another process changed the active release'
-    stage_status 'apply purchase migration if absent'
     case "$(migration_status)" in
-      f) psql_db -f - < "$stage/migration.sql" ;;
-      t) printf 'The purchase migration was installed concurrently. Checking the installed schema.\n' ;;
-      *) fail 'Could not confirm purchase migration status' ;;
+      absent)
+        stage_status 'apply stage supply migration'
+        psql_db -f - < "$stage/migration.sql"
+        [[ "$(migration_status)" == installed ]] || fail 'Stage supply migration marker is missing after apply'
+        stage_status 'stage supply migration applied'
+        ;;
+      installed) stage_status 'stage supply migration installed concurrently' ;;
+      *) fail 'Could not confirm stage supply migration status' ;;
     esac
-    [[ "$(migration_status)" == t ]] || fail 'The purchase migration is missing after the apply step'
-    stage_status 'test installed migration with rollback'
-    psql_db -f - < "$stage/preflight-installed.sql"
     ;;
-  *) fail 'Could not confirm purchase migration status' ;;
+  *) fail 'Could not confirm stage supply migration status' ;;
 esac
+stage_status 'test installed migration with rollback'
+psql_db -f - < "$stage/preflight-installed.sql"
+stage_status 'installed stage supply checks passed and rolled back'
 
 stage_status 'activate and verify release'
 [[ "$(readlink -f -- "$current")" == "$previous" ]] || fail 'Another process changed the active release'

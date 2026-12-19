@@ -1,14 +1,18 @@
+import {receiptSupplyGateway} from '../../utils/stageSupply';
 import { useState } from 'react';
 import { Alert, Button, Select } from 'antd';
 import WorkerPortalView, { type WorkerGateway } from '../../components/worker/WorkerPortalView';
 import { api, setActor } from './client';
+import { receiptError } from '../../utils/productionReceipts';
 
+const deliveryPreview=new URLSearchParams(location.search).has('delivery');
 const gateway: WorkerGateway = {
-  async submitBatch(commands,operation){const r=await api('rpc',{name:'production_receipt_batch',args:{commands,operation}});if(r.error)throw new Error(r.error.message);},
+  receiptSupply:deliveryPreview?receiptSupplyGateway:undefined,
+  async submitBatch(commands,operation){const r=await api('rpc',{name:'production_receipt_batch',args:{commands,operation}});if(r.error)throw receiptError(r.error);},
   async loadHistory(page) {const r=await api('rpc',{name:'my_worker_history',args:{page_number:page}});if(r.error)throw new Error(r.error.message);return r.data;},
   async loadReceivedHistory(page) {const r=await api('rpc',{name:'my_worker_received_history',args:{page_number:page}});if(r.error)throw new Error(r.error.message);return r.data;},
   async loadTask(taskId) {const result=await api('rpc',{name:'my_worker_task',args:{task_id:taskId}});if(result.error)throw new Error(result.error.message);return result.data;},
-  async submitOutput(command) {const result=await api('rpc',{name:'submit_worker_output',args:{command}});if(result.error)throw new Error(result.error.message);return result.data;},
+  async submitOutput(command) {const result=await api('rpc',{name:'submit_worker_output',args:{command}});if(result.error)throw receiptError(result.error);return result.data;},
   async load(page) {
     const result = await api('rpc', { name: 'my_worker_portal', args: { page_number: page } });
     if (result.error) throw new Error(result.error.message);
@@ -16,7 +20,7 @@ const gateway: WorkerGateway = {
   },
   async submit(command) {
     const result = await api('rpc', { name: 'production_receipt_action', args: { command } });
-    if (result.error) throw new Error(result.error.message);
+    if (result.error) throw receiptError(result.error);
   },
 };
 const supplyGateway:WorkerGateway={...gateway,
@@ -37,7 +41,7 @@ export default function WorkerPreview() {
     setBusy(true); setError('');
     try {
       setActor(useFlow?'receiver':'sender'); selectActor(useFlow?'receiver':'sender');
-      const result = await api(useFlow?'workerFlow':'worker');
+      const result = await api(useFlow?'workerFlow':deliveryPreview?'warehouseDraft':'worker');
       if (result.error) throw new Error(result.error.message);
       setSupply(false);setFlow(useFlow);setReady(true); setRevision(value => value + 1);
     } catch (e: any) { setError(e.message); } finally { setBusy(false); }

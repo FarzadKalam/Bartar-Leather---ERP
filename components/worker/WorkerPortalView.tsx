@@ -11,10 +11,11 @@ import WorkerCommerce from './WorkerCommerce';
 import WorkerOperations from './WorkerOperations';
 import {workerReceiptCommand as makeReceiptCommand} from '../../utils/workerPortal';
 import type { WorkerTaskContext, WorkerOutputCommand } from '../../utils/workerTask';
-import type {StageSupplyItem,AllocationCommand} from '../../utils/stageSupply';
+import type {StageSupplyItem,AllocationCommand,ReceiptSupplyGateway} from '../../utils/stageSupply';
 import './worker.css';
 
 export type WorkerGateway={load:(page:number)=>Promise<WorkerInbox>;submit:(command:ReturnType<typeof workerReceiptCommand>)=>Promise<void>;
+ receiptSupply?:ReceiptSupplyGateway;
  loadSupply?:(taskId:string)=>Promise<StageSupplyItem[]>;allocateSupply?:(command:AllocationCommand)=>Promise<void>;
  submitBatch?:(commands:ReturnType<typeof workerReceiptCommand>[],operation:'send'|'receive')=>Promise<void>;
  loadHistory?:(page:number)=>Promise<WorkHistoryItem[]>;loadReceivedHistory?:(page:number)=>Promise<ReceivedHistoryItem[]>;
@@ -55,7 +56,7 @@ export default function WorkerPortalView({gateway,onLogout,initialTab='receive'}
  const incomingGroups=groupWorkerReceipts(incoming),outgoingGroups=groupWorkerReceipts(outgoing);
  return <main dir="rtl" className="worker-app">
   <header><div><span className="worker-brand">مهربانو · همراه من</span><h1>{data?.name?`سلام ${data.name}`:'کارهای من'}</h1></div>{onLogout&&<Button onClick={onLogout}>خروج</Button>}</header>
-  {selectedTask?<WorkerTaskWork key={selectedTask} taskId={selectedTask} gateway={gateway} online={online} onBack={()=>{setSelectedTask(null);void load();}} onReceipts={()=>{setSelectedTask(null);setTab('send');void load();}}/>:selected?<WorkerReceipt key={selected.id} receipts={selected.receipts} receipt={{...selected.first,lines:selected.receipts.flatMap(r=>r.lines)}} online={online} canConfirm={data?.can_confirm===true} onSubmit={submit} onClose={()=>{setSelected(null);void load();}}/>:<>
+  {selectedTask?<WorkerTaskWork key={selectedTask} taskId={selectedTask} gateway={gateway} online={online} onBack={()=>{setSelectedTask(null);void load();}} onReceipts={()=>{setSelectedTask(null);setTab('send');void load();}}/>:selected?<WorkerReceipt key={selected.id} receipts={selected.receipts} supplyGateway={gateway.receiptSupply} receipt={{...selected.first,lines:selected.receipts.flatMap(r=>r.lines)}} online={online} canConfirm={data?.can_confirm===true} onSubmit={submit} onClose={()=>{setSelected(null);void load();}}/>:<>
    {!online&&<Alert type="warning" showIcon message="به اینترنت وصل نیستید؛ اطلاعات ممکن است قدیمی باشد."/>}
    {success&&<Alert type="success" role="status" showIcon message={success} closable onClose={()=>setSuccess('')}/>}
    {error&&<Alert type="error" showIcon message={error}/>}

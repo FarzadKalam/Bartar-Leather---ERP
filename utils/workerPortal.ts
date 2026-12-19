@@ -1,10 +1,14 @@
-import { validateReceiptAmounts, type ProductionReceipt } from './productionReceiptModel';
+import { pendingReceiptAmount, validateReceiptAmounts, type ProductionReceipt } from './productionReceiptModel';
 
 export type WorkerTask = { id:string; name:string; status:string; due_date:string|null; order_id:string|null; order_name:string|null; quantity:number|null; on_hold:boolean };
 export type WorkerInbox = { name:string; tasks:WorkerTask[]; receipts:ProductionReceipt[]; page:number; can_confirm:boolean };
 export const workerNumber = (value: number) => Number(value).toLocaleString('fa-IR', { maximumFractionDigits: 6 });
+// A rejected RPC rolled back. Unknown network outcomes must keep the same request key.
+export function workerSubmissionUncertain(error: {code?: string} | null | undefined) {
+  return !['P0001', '42501', '23514', '42P01', 'PGRST202'].includes(error?.code || '');
+}
 export function remainingReceipt(receipt:ProductionReceipt) {
-  return Object.fromEntries(receipt.lines.map(line=>[line.id,Math.max(0,Number(line.sent)-Number(line.received))]));
+  return Object.fromEntries(receipt.lines.map(line=>[line.id,pendingReceiptAmount(line)]));
 }
 export function workerAction(receipt:ProductionReceipt) {
   if (receipt.returned_at) return null;

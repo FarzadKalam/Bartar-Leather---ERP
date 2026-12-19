@@ -1,21 +1,104 @@
-import {useEffect,useRef,useState} from 'react';
+import {useCallback,useEffect,useRef,useState} from 'react';
 import {Alert,Button,Input} from 'antd';
-import {supabase} from '../../supabaseClient';
-import {receiptError} from '../../utils/productionReceipts';
 import {workerNumber} from '../../utils/workerPortal';
-import type {StageSupplyItem} from '../../utils/stageSupply';
-type Item=Partial<StageSupplyItem>&{product_id:string;name:string;unit:string;requested:number;approved:number};
-export default function StageSupplyApproval({receiptId,manager,disabled}:{receiptId:string;manager:boolean;disabled:boolean}){
- const [items,setItems]=useState<Item[]>([]),[reason,setReason]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);const flight=useRef(false),generation=useRef(0);
- async function refresh(){const gen=++generation.current;const {data,error}=await supabase.rpc('stage_receipt_supply',{receipt_key:receiptId});if(gen!==generation.current)return;if(error)setError(receiptError(error).message);else{setItems(data||[]);setError('');}}
- useEffect(()=>{void refresh();return()=>{generation.current++;};},[receiptId]);
- async function approve(item:Item){if(flight.current)return;flight.current=true;setBusy(true);setError('');try{const {error}=await supabase.rpc('approve_stage_supply_extra',{receipt_key:receiptId,product_key:item.product_id,reason_value:reason});if(error)throw receiptError(error);await refresh();}catch(e:any){setError(e.message);}finally{flight.current=false;setBusy(false);}}
- return <div className="space-y-2">{error&&<Alert type="error" message={error}/>}{items.map(item=><div className="rounded border p-3" key={item.product_id}>
-  <strong>{item.name}</strong><p>مقدار این رسید: {workerNumber(item.requested)} {item.unit}</p>
-  {item.shortage!=null?<p>کسری پس از احتساب ماندهٔ آزاد مرحله و رسیدهای دیگر: {workerNumber(item.shortage)} {item.unit}</p>:<p>نیاز این ماده از مسیر سفارش قابل محاسبه نیست؛ شناسنامه را بررسی کنید.</p>}
-  {(item.shortage==null||item.requested>item.shortage+1e-9)&&(item.approved>=item.requested?<Alert type="success" message="مدیر مقدار این رسید را تأیید کرده است؛ تأیید ارسال جداگانه لازم است."/>:<>
-   <Alert type="warning" message="این تحویل به تأیید مدیر نیاز دارد."/>
-   {manager&&<><label>دلیل تحویل اضافه<Input.TextArea value={reason} disabled={busy||disabled} onChange={e=>setReason(e.target.value)}/></label><Button disabled={busy||disabled||reason.trim().length<5} loading={busy} onClick={()=>void approve(item)}>تأیید مدیریتی {workerNumber(item.requested)} {item.unit} از {item.name}</Button></>}
-  </>)}
- </div>)}</div>;
+import {receiptSupplyGateway,type ReceiptSupplyGateway,type ReceiptSupplyItem} from '../../utils/stageSupply';
+
+type Props = {
+  receiptId:string;
+  manager:boolean;
+  disabled:boolean;
+  gateway?:ReceiptSupplyGateway;
+  onReady?:(id:string,ready:boolean)=>void;
+  refreshKey?:number;
+};
+
+const needsApproval = (item:ReceiptSupplyItem) =>
+  item.shortage==null || item.requested>item.shortage+1e-9;
+const pending = (item:ReceiptSupplyItem) => needsApproval(item) && !(item.approved>=item.requested);
+
+export default function StageSupplyApproval({
+  receiptId,manager,disabled,gateway=receiptSupplyGateway,onReady,refreshKey
+}:Props){
+  const [items,setItems]=useState<ReceiptSupplyItem[]>([]);
+  const [reasons,setReasons]=useState<Record<string,string>>({});
+  const [error,setError]=useState('');
+  const [busy,setBusy]=useState(true);
+  const generation=useRef(0);
+  const flight=useRef(false);
+
+  const refresh=useCallback(async()=>{
+    const gen=++generation.current;
+    onReady?.(receiptId,false);
+    setBusy(true);
+    setError('');
+    try {
+      const rows=await gateway.load(receiptId);
+      if(gen!==generation.current)return;
+      if(!rows.length)throw new Error('ردیف تأمین این رسید پیدا نشد. فهرست را تازه کنید.');
+      setItems(rows);
+      onReady?.(receiptId,!rows.some(pending));
+    } catch(e:any) {
+      if(gen===generation.current){setItems([]);setError(e.message);}
+    } finally {
+      if(gen===generation.current)setBusy(false);
+    }
+  },[receiptId,gateway,onReady]);
+
+  useEffect(()=>{
+    setItems([]);
+    setReasons({});
+    void refresh();
+    return ()=>{generation.current++;};
+  },[refresh,refreshKey]);
+
+  async function approve(item:ReceiptSupplyItem){
+    const reason=reasons[item.product_id]?.trim();
+    if(flight.current||busy||disabled||!manager||!reason||reason.length<5)return;
+    flight.current=true;
+    const gen=generation.current;
+    setBusy(true);
+    setError('');
+    try{
+      await gateway.approve(receiptId,item.product_id,reason);
+      if(gen===generation.current)await refresh();
+    }catch(e:any){
+      if(gen===generation.current){setError(e.message);setBusy(false);}
+    }finally{flight.current=false;}
+  }
+
+  const compact=!!onReady;
+  const visible=compact?items.filter(needsApproval):items;
+  return <div className="space-y-2" aria-live="polite">
+    {busy&&<p>در حال بررسی کسری و تأیید مدیر…</p>}
+    {error&&<Alert type="error" message={error}/>}
+    {visible.map(item=><div className="rounded border p-3" key={item.product_id}>
+      <strong>{item.name}</strong>
+      <p>مقدار رسید {workerNumber(item.requested)} {item.unit}</p>
+      {item.shortage!=null?<p>کسری قابل تحویل {workerNumber(item.shortage)} {item.unit}</p>
+        :<p>نیاز این ماده از مسیر سفارش قابل محاسبه نیست. شناسنامه را بررسی کنید.</p>}
+      {item.shortage!=null&&needsApproval(item)&&<p>مقدار اضافه {workerNumber(item.requested-item.shortage)} {item.unit}</p>}
+      {item.required!=null&&<details>
+        <summary>جزئیات محاسبهٔ کسری</summary>
+        <p>نیاز کل {workerNumber(item.required)} · نیاز باقی‌مانده {workerNumber(item.remaining??0)}</p>
+        <p>موجودی سفارش {workerNumber(item.own_stock??0)} · قابل تخصیص از خط {workerNumber(item.reusable_stock??0)}</p>
+        <p>در راه {workerNumber(item.in_transit??0)} · پیش‌نویس‌های دیگر {workerNumber(item.drafted??0)}</p>
+      </details>}
+      {needsApproval(item)&&(!pending(item)
+        ?<Alert type="success" message="مدیر مقدار این رسید را تأیید کرده است. تأیید ارسال جداگانه لازم است."/>
+        :<>
+          <Alert type="warning" message="برای ارسال، مقدار پیش‌نویس را اصلاح کنید یا تأیید مدیر بگیرید."/>
+          {manager&&<>
+            <label>دلیل تحویل اضافه برای {item.name}
+              <Input.TextArea value={reasons[item.product_id]||''} disabled={busy||disabled}
+                onChange={e=>setReasons({...reasons,[item.product_id]:e.target.value})}/>
+            </label>
+            <Button block={compact} style={{height:'auto',whiteSpace:'normal'}}
+              disabled={busy||disabled||(reasons[item.product_id]||'').trim().length<5}
+              onClick={()=>void approve(item)}>تأیید مدیریتی {workerNumber(item.requested)} {item.unit} از {item.name}</Button>
+          </>}
+        </>)}
+    </div>)}
+    {items.some(pending)&&!manager&&<p>مدیر می‌تواند در بخش رسیدهای سفارش تولید، مقدار هر قلم را جداگانه تأیید کند. سپس وضعیت را تازه کنید.</p>}
+    {(visible.length>0||error)&&<Button disabled={busy||disabled} onClick={()=>void refresh()}>به‌روزرسانی کسری و تأیید مدیر</Button>}
+  </div>;
 }

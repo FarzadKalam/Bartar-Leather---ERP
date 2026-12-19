@@ -1,12 +1,12 @@
-name: ERP 2.22.6 release
+name: ERP 2.22.7 release
 
 on:
   push:
-    branches: [codex/release-2.22.6]
+    branches: [codex/release-2.22.7]
   workflow_dispatch:
     inputs:
       deploy:
-        description: Activate the verified 2.22.6 release after the SSH probe
+        description: Activate the verified 2.22.7 release after the SSH probe
         type: boolean
         default: false
 
@@ -23,7 +23,7 @@ defaults:
 
 jobs:
   ci:
-    if: github.repository == 'FarzadKalam/Bartar-Leather---ERP' && github.ref == 'refs/heads/codex/release-2.22.6'
+    if: github.repository == 'FarzadKalam/Bartar-Leather---ERP' && github.ref == 'refs/heads/codex/release-2.22.7'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -36,17 +36,17 @@ jobs:
           cache: npm
       - name: Confirm version and install dependencies
         run: |
-          node -e "if (require('./package.json').version !== '2.22.6' || require('./package-lock.json').version !== '2.22.6') process.exit(1)"
+          node -e "if (require('./package.json').version !== '2.22.7' || require('./package-lock.json').version !== '2.22.7') process.exit(1)"
           npm ci
       - name: Check TypeScript and run catalog, inventory and production tests
         run: |
           npm run typecheck
           npm run test:product-catalog
           npm install --prefix .tmp-tests/pg-validation --no-save --package-lock=false --ignore-scripts @electric-sql/pglite@0.5.11
-          for test in productionOperations productionStageShelfGuard productionReceipts cuttingReceipts cuttingConversion stageRouteReceipts receiptBatch productionOutputVariants workerPortalDatabase workerTaskOutputDatabase legacyMaterialRoutes mixedLeatherCompletion workerMaterialCases productionStationInventory mobileInvoice mobileOrderAccess qrSelection workerHistory workerSummaryDatabase stageSupply stageSupplyPatterns; do
+          for test in productionOperations productionStageShelfGuard productionReceipts cuttingReceipts cuttingConversion stageRouteReceipts receiptBatch productionOutputVariants workerPortalDatabase workerTaskOutputDatabase legacyMaterialRoutes mixedLeatherCompletion workerMaterialCases productionStationInventory mobileInvoice mobileOrderAccess qrSelection workerHistory workerSummaryDatabase stageSupply stageSupplyPatterns stageSupplyDelivery; do
             node "tests/$test.test.mjs"
           done
-          for test in productionStageDisplay workerPortal workerReceiptGroups stageAllocationReturn cuttingConversionReturn; do
+          for test in productionStageDisplay productionReceiptModel workerPortal workerReceiptGroups stageAllocationReturn cuttingConversionReturn; do
             node ".tmp-tests/tests/$test.test.js"
           done
       - name: Test the purchase migration with synthetic inventory
@@ -68,7 +68,7 @@ jobs:
           assert.ok(publicKey, 'The build requires the production public API key');
           JS
           npm run build
-      - name: Package the exact build and purchase checks
+      - name: Package the exact build and stage supply checks
         run: |
           test -s dist/index.html
           test -s dist/templates/production-bom.xlsx
@@ -76,15 +76,15 @@ jobs:
           mkdir release-package
           cp -a dist release-package/dist
           (cd release-package/dist && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > release-package/dist.sha256
-          node scripts/release-2226-preflight.mjs --migration > release-package/preflight.sql
-          node scripts/release-2226-preflight.mjs --installed > release-package/preflight-installed.sql
-          cp migrations/20261219_purchase_bundle_location.sql release-package/migration.sql
-          cp scripts/release-2226-remote.sh release-package/remote.sh
+          node scripts/release-2227-preflight.mjs --migration > release-package/preflight.sql
+          node scripts/release-2227-preflight.mjs --installed > release-package/preflight-installed.sql
+          cp migrations/20261220_stage_supply_delivery.sql release-package/migration.sql
+          cp scripts/release-2227-remote.sh release-package/remote.sh
           tar -C release-package -czf release.tar.gz dist dist.sha256 preflight.sql preflight-installed.sql migration.sql remote.sh
           sha256sum release.tar.gz > release.tar.gz.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: erp-2.22.6-${{ github.sha }}
+          name: erp-2.22.7-${{ github.sha }}
           path: |
             release.tar.gz
             release.tar.gz.sha256
@@ -92,7 +92,7 @@ jobs:
           retention-days: 7
 
   production:
-    if: ${{ !cancelled() && github.repository == 'FarzadKalam/Bartar-Leather---ERP' && github.ref == 'refs/heads/codex/release-2.22.6' }}
+    if: github.repository == 'FarzadKalam/Bartar-Leather---ERP' && github.ref == 'refs/heads/codex/release-2.22.7'
     needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 18
@@ -286,7 +286,7 @@ jobs:
       - uses: actions/download-artifact@v4
         if: needs.ci.result == 'success' && (github.event_name == 'push' || inputs.deploy)
         with:
-          name: erp-2.22.6-${{ github.sha }}
+          name: erp-2.22.7-${{ github.sha }}
       - name: Verify uploaded bytes, back up PostgreSQL, test, migrate and activate
         if: needs.ci.result == 'success' && (github.event_name == 'push' || inputs.deploy)
         env:
@@ -296,11 +296,11 @@ jobs:
           sha256sum --strict --check release.tar.gz.sha256
           digest="$(sha256sum release.tar.gz | cut -d ' ' -f 1)"
           ssh_args=(-F "$RUNNER_TEMP/erp-ssh/config")
-          stage="$(timeout 20 ssh "${ssh_args[@]}" erp-production 'umask 077; mktemp -d /tmp/erp-release-2226.XXXXXXXX' 2>"$RUNNER_TEMP/erp-ssh/stage.log")" || {
+          stage="$(timeout 20 ssh "${ssh_args[@]}" erp-production 'umask 077; mktemp -d /tmp/erp-release-2227.XXXXXXXX' 2>"$RUNNER_TEMP/erp-ssh/stage.log")" || {
             echo "::error::Failed to allocate the inactive server staging directory."
             exit 1
           }
-          [[ "$stage" =~ ^/tmp/erp-release-2226\.[a-zA-Z0-9]{8}$ ]]
+          [[ "$stage" =~ ^/tmp/erp-release-2227\.[a-zA-Z0-9]{8}$ ]]
           if ! timeout 90 scp "${ssh_args[@]}" release.tar.gz "erp-production:$stage/release.tar.gz" >"$RUNNER_TEMP/erp-ssh/upload.log" 2>&1; then
             echo "::error::Transfer to the inactive ERP staging directory failed."
             exit 1
@@ -315,6 +315,7 @@ jobs:
           tar -xzf release.tar.gz
           bash "$stage/remote.sh" "$stage" "$deploy_path"
           SH
+            grep -E '^RELEASE_STAGE=[a-zA-Z0-9 _.-]+$' "$RUNNER_TEMP/erp-ssh/release.log"
             grep -E '^RELEASE_PATH=/[a-zA-Z0-9._/-]+$' "$RUNNER_TEMP/erp-ssh/release.log"
           else
             grep -E '^(RELEASE_STAGE|RELEASE_ERROR)=[a-zA-Z0-9 _.-]+$' "$RUNNER_TEMP/erp-ssh/release.log" || true

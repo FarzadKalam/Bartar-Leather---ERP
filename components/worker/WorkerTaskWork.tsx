@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Alert, Button, InputNumber, Select, Spin } from 'antd';
 import { formatGroupedNumberInput, parseGroupedNumberInput } from '../../utils/groupedNumberInput';
-import { workerNumber } from '../../utils/workerPortal';
+import { workerNumber, workerSubmissionUncertain } from '../../utils/workerPortal';
 import { workerOutputCommand, workerOutputProgress, workerTaskOutputs, type WorkerTaskContext } from '../../utils/workerTask';
 import type { WorkerGateway } from './WorkerPortalView';
 import StageMaterialSupply from '../production/StageMaterialSupply';
@@ -44,7 +44,7 @@ export default function WorkerTaskWork({ taskId, gateway, online, onBack, onRece
    const result=await gateway.submitOutput(command);
    setSuccess(`کار و تحویل ثبت شد. ${result.receipts.map(r=>`رسید ${workerNumber(r.number)} برای ${r.stage}`).join('؛ ')} در انتظار تأیید نفر بعد است.`);
    await load();window.scrollTo({top:0,behavior:'auto'});
-  }catch(e:any){setError(e.message||'نتیجهٔ ثبت مشخص نشد.');setUncertain(true);}
+  }catch(e:any){setError(e.message||'نتیجهٔ ثبت مشخص نشد.');setUncertain(workerSubmissionUncertain(e));}
   finally{inFlight.current=false;setBusy(false);}
  }
  return <section className="worker-receipt" aria-label="انجام کار و تحویل بعدی">

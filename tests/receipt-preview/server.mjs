@@ -32,6 +32,16 @@ const server=http.createServer((req,res)=>{
       else if(req.url==='/api/cutting'){await db.close();fixture=await receiptDatabase();await installCuttingConversion(fixture.db);stageOutputContext=null;cuttingContext=await cuttingPreview(fixture);data=true;}
       else if(req.url==='/api/worker'){await db.close();fixture=await workerPreview(await receiptDatabase());await installHistory(fixture.db);stageOutputContext=null;cuttingContext=null;data=true;}
       else if(req.url==='/api/workerFlow'){await db.close();fixture=await receiptDatabase();await workerFlowPreview(fixture);await installHistory(fixture.db);stageOutputContext=null;cuttingContext=null;data=true;}
+      else if(req.url==='/api/warehouseDraft'){
+        await db.close();
+        fixture=await receiptDatabase();
+        const next=await stageSupplyPreview(fixture);
+        await installHistory(fixture.db);
+        await fixture.db.exec(await readFile(new URL('../../migrations/20261220_stage_supply_delivery.sql',import.meta.url),'utf8'));
+        const receipt=await next.warehouse(next.order,next.task,12);
+        stageOutputContext=null;cuttingContext=null;
+        data={receipt:receipt.id,product:fixture.ids.product};
+      }
       else if(req.url==='/api/stageSupply'){await db.close();fixture=await receiptDatabase();const next=await stageSupplyPreview(fixture);await installHistory(fixture.db);for(const name of ['20261203_pattern_materials','20261209_production_progress','20261210_worker_material_cases','20261211_production_station_inventory','20261212_station_material_batches'])await fixture.db.exec(await readFile(new URL('../../migrations/'+name+'.sql',import.meta.url),'utf8'));fixture.ids.order=next.order;fixture.ids.task=next.task;stageOutputContext=null;cuttingContext=null;data={task:next.task,order:next.order};}
       else if(req.url==='/api/query'){
         if(body.table==='profiles') data=(await db.query('select full_name from profiles where id=$1',[body.filters.id])).rows[0];

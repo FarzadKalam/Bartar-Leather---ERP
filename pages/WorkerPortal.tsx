@@ -4,9 +4,10 @@ import { Navigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
 import WorkerPortalView, { type WorkerGateway } from '../components/worker/WorkerPortalView';
 import { receiptError, receiptChangedEvent } from '../utils/productionReceipts';
-import {loadStageSupply,allocateStageSupply} from '../utils/stageSupply';
+import {loadStageSupply,allocateStageSupply,receiptSupplyGateway} from '../utils/stageSupply';
 
 const gateway: WorkerGateway = {
+  receiptSupply:receiptSupplyGateway,
   loadSupply:loadStageSupply,allocateSupply:allocateStageSupply,
   async submitBatch(commands,operation){const {error}=await supabase.rpc('production_receipt_batch',{commands,operation});if(error)throw receiptError(error);window.dispatchEvent(new Event(receiptChangedEvent));},
   async loadHistory(page) {

@@ -1,5 +1,5 @@
 import * as assert from 'node:assert/strict';
-import { remainingReceipt, workerAction, workerDueLabel, workerReceiptCommand } from '../utils/workerPortal';
+import { remainingReceipt, workerAction, workerDueLabel, workerReceiptCommand, workerSubmissionUncertain } from '../utils/workerPortal';
 import { receiptTotals, type ProductionReceipt } from '../utils/productionReceiptModel';
 import {workerTaskOutputs,workerOutputProgress,workerOutputCommand,type WorkerTaskContext} from '../utils/workerTask';
 
@@ -7,6 +7,21 @@ const receipt: ProductionReceipt = { id:'r', number:2, order_id:'o', order_name:
   sender_name:'انباردار',receiver_name:'برش‌کار',can_send:false,can_receive:true,can_proxy:false,events:[],
   lines:[{id:'leather',product_name:'چرم',unit:'فوت مربع',sent:8,received:6},{id:'lock',product_name:'قفل',unit:'عدد',sent:7,received:0}] };
 assert.deepEqual(remainingReceipt(receipt),{leather:2,lock:7});
+const fractional = {...receipt,lines:[
+  {id:'foam',product_name:'فوم',unit:'میلیمتر مربع',sent:643224.32,received:0.01},
+  {id:'large',product_name:'آستر',unit:'میلیمتر مربع',sent:140000000.07,received:0.02},
+  {id:'a',product_name:'الف',unit:'متر',sent:0.8,received:0.1},
+  {id:'b',product_name:'ب',unit:'متر',sent:0.3,received:0.1}
+]};
+assert.deepEqual(workerReceiptCommand(fractional,remainingReceipt(fractional),'partial').quantities,
+  {foam:643224.31,large:140000000.05,a:0.7,b:0.2},'full receipt of decimal remainders avoids both overage and dust');
+assert.throws(()=>workerReceiptCommand(fractional,{a:0.7000000001},'excess'));
+for (const code of ['P0001','42501','23514','42P01','PGRST202']) {
+  assert.equal(workerSubmissionUncertain({code}),false,'a rejected submission can be corrected');
+}
+for (const code of [undefined,'','08006','ETIMEDOUT']) {
+  assert.equal(workerSubmissionUncertain({code}),true,'uncertain outcomes must retain the original submission');
+}
 const command=workerReceiptCommand(receipt,remainingReceipt(receipt),'retry-key');
 assert.equal(command.request_key,'retry-key'); assert.equal(command.action,'receive'); assert.equal(command.revision,2);
 assert.equal(workerAction({...receipt,can_receive:false,can_proxy:true}),null,'manager proxy is not a personal action');

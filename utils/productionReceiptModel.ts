@@ -15,12 +15,23 @@ export type ProductionReceipt = {
   sender_name: string; receiver_name: string; can_send: boolean; can_receive: boolean; can_proxy: boolean;
   lines: ReceiptLine[]; events: { action: string; actor: string; at: string; reason: string; quantities: Record<string, number> }[];
 };
+function decimalPlaces(value: number) {
+  const [base, exponent = '0'] = String(value).split('e');
+  return Math.max(0, (base.split('.')[1]?.length || 0) - Number(exponent));
+}
+/** PostgreSQL compares numeric quantities exactly. Keep the original decimal scale after subtraction. */
+export function pendingReceiptAmount(line: Pick<ReceiptLine, 'sent' | 'received'>) {
+  const sent = Number(line.sent), received = Number(line.received);
+  if (received === 0) return sent;
+  const scale = Math.min(100, Math.max(decimalPlaces(sent), decimalPlaces(received)));
+  return Math.max(0, Number((sent - received).toFixed(scale)));
+}
 export function receiptTotals(lines: ReceiptLine[], proposed: Record<string, number> = {}) {
   const byUnit = new Map<string, { unit: string; sent: number; received: number; pending: number; accepting: number }>();
   for (const line of lines) {
     const row = byUnit.get(line.unit) || { unit: line.unit, sent: 0, received: 0, pending: 0, accepting: 0 };
     row.sent += Number(line.sent); row.received += Number(line.received);
-    row.pending += Number(line.sent) - Number(line.received);
+    row.pending += pendingReceiptAmount(line);
     row.accepting += Number(proposed[line.id] || 0);
     byUnit.set(line.unit, row);
   }
@@ -31,7 +42,7 @@ export function validateReceiptAmounts(lines: ReceiptLine[], proposed: Record<st
   let total = 0;
   for (const line of lines) {
     const amount = Number(proposed[line.id] || 0);
-    if (!Number.isFinite(amount) || amount < 0 || amount > Number(line.sent) - Number(line.received) + 1e-9)
+    if (!Number.isFinite(amount) || amount < 0 || amount > pendingReceiptAmount(line))
       return 'مقدار دریافت باید بین صفر و ماندهٔ در انتظار دریافت باشد.';
     if (['عدد', 'بسته'].includes(line.unit) && !Number.isInteger(amount)) return 'تعداد قطعه یا بسته باید عدد صحیح باشد.';
     total += amount;

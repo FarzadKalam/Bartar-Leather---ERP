@@ -13,10 +13,11 @@ export function productionTransitShelf(): Promise<string> {
   })();
 }
 export function receiptError(error: any): Error {
-  if (error?.code === 'PGRST202' || error?.code === '42P01')
-    return new Error('روال جدید ارسال و دریافت هنوز روی این پایگاه نصب نشده است. ابتدا نسخهٔ محلی را تست کنید.');
-  return new Error(/\b[0-9a-f]{8}-[0-9a-f-]{27,}\b/i.test(error?.message || '')
-    ? 'ثبت تحویل انجام نشد؛ فرم و موجودی بسته‌ها را تازه کنید.' : error?.message || 'ثبت تحویل انجام نشد.');
+  const message = error?.code === 'PGRST202' || error?.code === '42P01'
+    ? 'روال جدید ارسال و دریافت هنوز روی این پایگاه نصب نشده است. ابتدا نسخهٔ محلی را تست کنید.'
+    : /\b[0-9a-f]{8}-[0-9a-f-]{27,}\b/i.test(error?.message || '')
+      ? 'ثبت تحویل انجام نشد؛ فرم و موجودی بسته‌ها را تازه کنید.' : error?.message || 'ثبت تحویل انجام نشد.';
+  return Object.assign(new Error(message), { code: error?.code });
 }
 export async function listReceipts(orderIds: string[]): Promise<ProductionReceipt[]> {
   if (!orderIds.length) return [];
