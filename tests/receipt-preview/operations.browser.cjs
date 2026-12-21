@@ -7,4 +7,8 @@ const section=page.getByRole('region',{name:'سفارش و تحویل انبار
 assert.equal(await section.getByRole('link',{name:'سفارش جدید از شناسنامه'}).getAttribute('href'),'/production_group_orders/create?companion=1');
 assert.equal(await section.getByRole('link',{name:'آماده‌سازی تحویل انبار و اسکن بسته'}).getAttribute('href'),'/production_group_orders/order-test?companion=1&step=4');
 for(const width of [320,390]){await page.setViewportSize({width,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));}
+const started=await page.evaluate(()=>performance.timeOrigin);
+await section.getByRole('link',{name:'آماده‌سازی تحویل انبار و اسکن بسته'}).click();
+await page.waitForURL('**/production_group_orders/order-test?companion=1&step=4');
+assert.equal(await page.evaluate(()=>performance.timeOrigin),started,'warehouse navigation must keep the same document');
 console.log('PASS mobile order and warehouse navigation and 320/390 layout');}finally{await browser.close();}})().catch(e=>{console.error(e);process.exit(1)});

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Input, Button } from 'antd';
 import type { ButtonProps } from 'antd';
 import { QrcodeOutlined } from '@ant-design/icons';
-import { Html5Qrcode } from 'html5-qrcode';
+import type { Html5Qrcode } from 'html5-qrcode';
 
 interface QrScanResult {
   raw: string;
@@ -24,8 +24,8 @@ const SCAN_CONFIG = { fps: 10, aspectRatio: 1, qrbox: (width: number, height: nu
   return {width: side, height: side};
 } };
 
-const pickPreferredCamera = async () => {
-  const cameras = await Html5Qrcode.getCameras();
+const pickPreferredCamera = async (reader: typeof Html5Qrcode) => {
+  const cameras = await reader.getCameras();
   if (!cameras.length) return null;
 
   const preferredCamera = cameras.find((camera) => /back|rear|environment|traseira|trasera/i.test(camera.label));
@@ -34,6 +34,8 @@ const pickPreferredCamera = async () => {
 
 const startScannerWithFallback = async (
   scanner: Html5Qrcode,
+  reader: typeof Html5Qrcode,
+  cancelled: () => boolean,
   onSuccess: (decodedText: string) => void,
 ) => {
   const onError = () => undefined;
@@ -47,7 +49,9 @@ const startScannerWithFallback = async (
     );
     return;
   } catch (primaryError) {
-    const fallbackCamera = await pickPreferredCamera();
+    if (cancelled()) return;
+    const fallbackCamera = await pickPreferredCamera(reader);
+    if (cancelled()) return;
     if (!fallbackCamera) {
       throw primaryError;
     }
@@ -91,7 +95,7 @@ const QrScanPopover: React.FC<QrScanPopoverProps> = ({
   scanHandler.current = onScan;
   const mergedClassName = [buttonProps?.className, buttonClassName].filter(Boolean).join(' ');
   const scannerId = useMemo(() => `qr-reader-${Math.random().toString(36).slice(2)}`, []);
-  const qrRef = useRef<InstanceType<typeof Html5Qrcode> | null>(null);
+  const cameraTask = useRef(Promise.resolve());
   const [cameraError, setCameraError] = useState<string | null>(null);
   const resolvedPopupContainer = popupContainer ?? (typeof document !== 'undefined' ? document.body : null);
   const resolvedPopupZIndex = popupZIndex ?? 16000;
@@ -114,30 +118,16 @@ const QrScanPopover: React.FC<QrScanPopoverProps> = ({
   };
   const handleSubmit = () => { void acceptScan(value); };
 
-  const stopScanner = async () => {
-    if (!qrRef.current) return;
-    try {
-      const isScanning = qrRef.current.isScanning;
-      if (isScanning) {
-        await qrRef.current.stop();
-      }
-      await qrRef.current.clear();
-    } catch {
-      // ignore
-    } finally {
-      qrRef.current = null;
-    }
-  };
-
   useEffect(() => {
     if (!open) {
-      stopScanner();
       setCameraError(null);
       return;
     }
 
     let cancelled = false;
+    let scanner: Html5Qrcode | undefined;
     const startScanner = async () => {
+      if (cancelled) return;
       try {
         const hostname = window.location.hostname;
         const isLocalhost = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
@@ -151,12 +141,15 @@ const QrScanPopover: React.FC<QrScanPopoverProps> = ({
           return;
         }
 
-        const element = document.getElementById(scannerId);
-        if (!element) return;
-        const scanner = new Html5Qrcode(scannerId);
-        qrRef.current = scanner;
+        const { Html5Qrcode } = await import('html5-qrcode').catch(() => {
+          throw new Error('اسکنر دوربین بارگیری نشد. کد را دستی وارد کنید یا پس از بررسی اتصال دوباره تلاش کنید.');
+        });
+        if (cancelled || !document.getElementById(scannerId)) return;
+        scanner = new Html5Qrcode(scannerId);
         await startScannerWithFallback(
           scanner,
+          Html5Qrcode,
+          () => cancelled,
           (decodedText) => {
             if (cancelled) return;
             void acceptScan(decodedText);
@@ -168,11 +161,22 @@ const QrScanPopover: React.FC<QrScanPopoverProps> = ({
       }
     };
 
-    const timer = window.setTimeout(startScanner, 0);
+    // A quick close / reopen must not let an old camera session clear the new one.
+    const timer = window.setTimeout(() => {
+      cameraTask.current = cameraTask.current.then(startScanner);
+    }, 0);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
-      stopScanner();
+      cameraTask.current = cameraTask.current.then(async () => {
+        if (!scanner) return;
+        try {
+          if (scanner.isScanning) await scanner.stop();
+          scanner.clear();
+        } catch {
+          // The camera or its container may already be gone.
+        }
+      });
     };
   }, [open, scannerId]);
 

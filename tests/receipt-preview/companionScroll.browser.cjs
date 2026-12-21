@@ -97,6 +97,11 @@ const assert = require('node:assert/strict');
     assert.equal(count('list_production_receipts'),2);
     assert.ok(await back.isVisible(),'receipt refresh must preserve the open editor');
     assert.equal(count('product_bundles'),1,'keep the current bundle selection on a receipt event');
+    const started=await page.evaluate(()=>performance.timeOrigin);
+    await panel.getByRole('link',{name:'بازگشت به همراه من'}).click();
+    await page.waitForURL('**/work');
+    await page.getByRole('button',{name:'آماده‌سازی نمونهٔ موبایل'}).waitFor();
+    assert.equal(await page.evaluate(()=>performance.timeOrigin),started,'returning to the companion must keep the same document');
     assert.deepEqual(errors,[]);
     console.log('PASS companion delivery form at four phone widths, touch reaches footer, initial reads and receipt refresh are bounded.');
   } catch(error) {

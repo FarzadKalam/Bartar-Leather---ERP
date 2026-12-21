@@ -42,8 +42,8 @@ verify_files "$dist" || fail 'Staged files differ from the approved CI manifest'
 
 shopt -s nullglob
 login=("$dist"/assets/Login-*.js)
-[[ ${#login[@]} == 1 ]] && grep -Fq '"2.23.2"' "${login[0]}" || fail 'Expected the ERP 2.23.2 frontend version marker'
-stage_status 'verified ERP 2.23.2 frontend marker'
+[[ ${#login[@]} == 1 ]] && grep -Fq '"2.23.3"' "${login[0]}" || fail 'Expected the ERP 2.23.3 frontend version marker'
+stage_status 'verified ERP 2.23.3 frontend marker'
 
 stage_status 'lock and check deployment'
 exec 9>"$deploy_root/.release.lock"
@@ -56,7 +56,7 @@ stage_status 'backup and validate'
 backup_dir=$(
   umask 077
   mkdir -p -- "$HOME/backups"
-  mktemp -d "$HOME/backups/pre-2232-XXXXXX"
+  mktemp -d "$HOME/backups/pre-2233-XXXXXX"
 )
 (
   umask 077
@@ -76,7 +76,7 @@ backup_dir=$(
 stage_status 'database and frontend backups verified'
 
 stage_status 'verify inactive copy'
-release_dir=$(mktemp -d "$deploy_root/releases/$(date -u +%Y%m%d%H%M%S)-2232-XXXXXX")
+release_dir=$(mktemp -d "$deploy_root/releases/$(date -u +%Y%m%d%H%M%S)-2233-XXXXXX")
 cp -R -- "$dist/." "$release_dir"
 chmod -R u=rwX,go=rX "$release_dir"
 verify_files "$release_dir" || fail 'The inactive release differs from the approved CI manifest'

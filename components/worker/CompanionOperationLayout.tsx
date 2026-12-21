@@ -1,6 +1,6 @@
 import { lazy, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
-import { Button } from 'antd';
+import CompanionLinkButton from './CompanionLinkButton';
 import './worker.css';
 
 const Layout = lazy(() => import('../Layout'));
@@ -14,7 +14,7 @@ export default function CompanionOperationLayout({ children }: { children: React
     <div dir="rtl" className="companion-operation" role="region" aria-label="سفارش و انبار" tabIndex={0}>
       <header>
         <strong>مهربانو · سفارش و انبار</strong>
-        <Button href="/work">بازگشت به همراه من</Button>
+        <CompanionLinkButton href="/work">بازگشت به همراه من</CompanionLinkButton>
       </header>
       {children}
     </div>

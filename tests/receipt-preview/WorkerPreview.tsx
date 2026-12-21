@@ -1,5 +1,6 @@
 import {receiptSupplyGateway} from '../../utils/stageSupply';
 import { useState } from 'react';
+import { BrowserRouter, useInRouterContext } from 'react-router-dom';
 import { Alert, Button, Select } from 'antd';
 import WorkerPortalView, { type WorkerGateway } from '../../components/worker/WorkerPortalView';
 import { api, setActor } from './client';
@@ -29,6 +30,10 @@ const supplyGateway:WorkerGateway={...gateway,
 };
 
 export default function WorkerPreview() {
+  const routed = useInRouterContext();
+  return routed ? <WorkerFixture/> : <BrowserRouter><WorkerFixture/></BrowserRouter>;
+}
+function WorkerFixture() {
   const [ready, setReady] = useState(false);
   const [actor, selectActor] = useState('sender');
   const [revision, setRevision] = useState(0);

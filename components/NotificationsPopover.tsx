@@ -7,7 +7,10 @@ import { MODULES } from '../moduleRegistry';
 import { safeJalaliFormat, toPersianNumber } from '../utils/persianNumberFormatter';
 import { buildTaskStatusUpdatePayload } from '../utils/taskCompletion';
 import QrScanPopover from './QrScanPopover';
-import ProductionStagesField from './ProductionStagesField';
+
+const ProductionStagesField = React.lazy(() => import('./ProductionStagesField').catch(() => ({
+  default: () => <span role="alert">مراحل تولید بارگیری نشد. اتصال را بررسی کنید و صفحه را تازه کنید.</span>,
+})));
 
 interface NotificationsPopoverProps {
   isMobile: boolean;
@@ -978,14 +981,16 @@ const NotificationsPopover: React.FC<NotificationsPopoverProps> = ({ isMobile })
                   </div>
                   {isProductionTask && (
                     <div className="mt-3 rounded-lg border border-[#d6c2ab] bg-[#faf5ef] p-2">
-                      <ProductionStagesField
-                        recordId={String(task.related_production_order)}
-                        moduleId="production_orders"
-                        readOnly
-                        compact
-                        lazyLoad
-                        onlyLineId={String(task.production_line_id)}
-                      />
+                      <React.Suspense fallback={<Skeleton active paragraph={{ rows: 2 }} />}>
+                        <ProductionStagesField
+                          recordId={String(task.related_production_order)}
+                          moduleId="production_orders"
+                          readOnly
+                          compact
+                          lazyLoad
+                          onlyLineId={String(task.production_line_id)}
+                        />
+                      </React.Suspense>
                     </div>
                   )}
                   </div>
