@@ -21,3 +21,118 @@ jobs:
             sudo apt-get install -y -qq --no-install-recommends nginx
           fi
           python3 tests/erp_static_nginx.py
+  prepare-installer:
+    needs: local-nginx
+    concurrency:
+      group: erp-mehrbanoo-production
+      cancel-in-progress: false
+    if: github.repository == 'FarzadKalam/Bartar-Leather---ERP' && github.ref == 'refs/heads/codex/test-erp-gzip'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Authenticate the server and test SSH
+        env:
+          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+          SERVER_PORT: ${{ secrets.SERVER_PORT || '22' }}
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+          SERVER_SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+          SERVER_KNOWN_HOSTS: ${{ secrets.SERVER_KNOWN_HOSTS }}
+        run: |
+          [[ "$SERVER_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          [[ "$SERVER_USER" =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ ]]
+          [[ "$SERVER_PORT" =~ ^[0-9]{1,5}$ ]] && (( 10#$SERVER_PORT > 0 && 10#$SERVER_PORT <= 65535 ))
+          [[ -n "$SERVER_SSH_KEY" ]] || { echo "::error::Missing ERP deployment SSH credential."; exit 1; }
+          umask 077
+          mkdir "$RUNNER_TEMP/erp-ssh"
+          printf '%s\n' "$SERVER_SSH_KEY" | tr -d '\r' > "$RUNNER_TEMP/erp-ssh/key"
+          if [[ -n "$SERVER_KNOWN_HOSTS" ]]; then
+            printf '%s\n' "$SERVER_KNOWN_HOSTS" | tr -d '\r' > "$RUNNER_TEMP/erp-ssh/known_hosts"
+          elif [[ -s .github/ssh/production_host_fingerprints ]]; then
+            tr -d '\r' < .github/ssh/production_host_fingerprints > "$RUNNER_TEMP/erp-ssh/fingerprints"
+            if grep -qvE '^SHA256:[a-zA-Z0-9+/]{43}$' "$RUNNER_TEMP/erp-ssh/fingerprints"; then
+              echo "::error::The trusted fingerprint file must contain one SHA256 fingerprint per line."
+              exit 1
+            fi
+            timeout 15 ssh-keyscan -T 8 -p "$SERVER_PORT" "$SERVER_HOST" > "$RUNNER_TEMP/erp-ssh/candidates" 2> "$RUNNER_TEMP/erp-ssh/scan.log" || true
+            if [[ ! -s "$RUNNER_TEMP/erp-ssh/candidates" ]]; then
+              echo "::error::GitHub runner could not reach SSH to obtain a server host key."
+              exit 1
+            fi
+            while read -r _ key_type public_key _; do
+              [[ "$key_type" =~ ^[a-zA-Z0-9@._-]+$ && "$public_key" =~ ^[a-zA-Z0-9+/]+=*$ ]] || continue
+              printf '%s %s\n' "$key_type" "$public_key" > "$RUNNER_TEMP/erp-ssh/public_key"
+              fingerprint="$(ssh-keygen -l -E sha256 -f "$RUNNER_TEMP/erp-ssh/public_key" 2> /dev/null | awk '{print $2}')" || continue
+              if grep -Fxq -- "$fingerprint" "$RUNNER_TEMP/erp-ssh/fingerprints"; then
+                printf 'erp-production %s %s\n' "$key_type" "$public_key" >> "$RUNNER_TEMP/erp-ssh/known_hosts"
+              fi
+            done < "$RUNNER_TEMP/erp-ssh/candidates"
+            if [[ ! -s "$RUNNER_TEMP/erp-ssh/known_hosts" ]]; then
+              echo "::error::SSH responded but none of its host keys matched the trusted fingerprints."
+              exit 1
+            fi
+          else
+            echo "::error::The trusted ERP server host key is missing."
+            exit 1
+          fi
+          ssh-keygen -F erp-production -f "$RUNNER_TEMP/erp-ssh/known_hosts" > /dev/null || {
+            echo "::error::The trusted server host key must use the erp-production alias."
+            exit 1
+          }
+          cat > "$RUNNER_TEMP/erp-ssh/config" <<EOF
+          Host erp-production
+            HostName $SERVER_HOST
+            HostKeyAlias erp-production
+            Port $SERVER_PORT
+            User $SERVER_USER
+            IdentityFile $RUNNER_TEMP/erp-ssh/key
+            UserKnownHostsFile $RUNNER_TEMP/erp-ssh/known_hosts
+            GlobalKnownHostsFile /dev/null
+            StrictHostKeyChecking yes
+            IdentitiesOnly yes
+            BatchMode yes
+            ConnectTimeout 12
+            ConnectionAttempts 1
+            ServerAliveInterval 15
+            ServerAliveCountMax 2
+          EOF
+          if timeout 20 ssh -F "$RUNNER_TEMP/erp-ssh/config" erp-production true 2>"$RUNNER_TEMP/erp-ssh/probe.log"; then
+            echo "GitHub runner authenticated the ERP server over SSH."
+          elif grep -Eqi 'timed out|connection timeout' "$RUNNER_TEMP/erp-ssh/probe.log"; then
+            echo "::error::GitHub runner SSH connection timed out. Production was not changed."
+            exit 1
+          elif grep -Eqi 'host key verification failed|host identification has changed|no .* host key is known' "$RUNNER_TEMP/erp-ssh/probe.log"; then
+            echo "::error::The server did not match the pinned SSH host key."
+            exit 1
+          elif grep -qi 'permission denied' "$RUNNER_TEMP/erp-ssh/probe.log"; then
+            echo "::error::The server did not accept the deployment SSH credential."
+            exit 1
+          else
+            echo "::error::GitHub runner could not establish the deployment SSH session."
+            exit 1
+          fi
+      - name: Stage only the tested installer outside the public site
+        run: |
+          set -euo pipefail
+          installer=deploy/nginx/erp_static_gzip.py
+          digest=477e5a5dd3b537ceeee9ac5c77831b0f3f41dab8c9882bba4b54920e495781db
+          printf '%s  %s\n' "$digest" "$installer" | sha256sum --strict --check
+          timeout 45 ssh -F "$RUNNER_TEMP/erp-ssh/config" erp-production '
+            set -eu
+            umask 077
+            base=/var/www/erp-mehrbanoo
+            test -L "$base/current"
+            test "$(readlink -f "$base/current")" = "$base/releases/20261221152316-2233-juFZt3"
+            stage=$(mktemp -d "$base/.gzip-XXXXXXXX")
+            file=$stage/erp_static_gzip.py
+            cat > "$file"
+            test "$(sha256sum "$file" | cut -d " " -f 1)" = "'"$digest"'"
+            test "$(stat -c %a "$stage")" = 700
+            test "$(stat -c %a "$file")" = 600
+            printf "ERP_WEB_PRIVATE_STAGE=%s\n" "$(basename "$stage")"
+          ' < "$installer" | grep -E '^ERP_WEB_PRIVATE_STAGE=\.gzip-[A-Za-z0-9]{8}$'
+      - name: Remove temporary SSH credential
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/erp-ssh/key"
