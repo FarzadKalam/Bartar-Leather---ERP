@@ -1,0 +1,23 @@
+name: ERP Nginx isolated tests
+on:
+  push:
+    branches: [codex/test-erp-gzip]
+permissions:
+  contents: read
+jobs:
+  local-nginx:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify host isolation and rollback with fixtures
+        run: python3 tests/erp_static_gzip_test.py
+      - name: Test the ERP rule with a temporary loopback-only TLS site
+        run: |
+          if [[ ! -x /usr/sbin/nginx ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends nginx
+          fi
+          python3 tests/erp_static_nginx.py
