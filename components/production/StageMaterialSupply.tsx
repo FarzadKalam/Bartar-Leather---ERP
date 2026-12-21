@@ -11,15 +11,23 @@ export default function StageMaterialSupply({taskId,canAllocate=true,online=true
  const [items,setItems]=useState<StageSupplyItem[]>([]),[amounts,setAmounts]=useState<Record<string,number>>({});
  const [error,setError]=useState(''),[success,setSuccess]=useState(''),[loading,setLoading]=useState(true),[busy,setBusy]=useState('');
  const generation=useRef(0),inFlight=useRef(false),retry=useRef<{signature:string;command:AllocationCommand}|null>(null);
+ const eventRefresh=useRef<Promise<void>>();
  async function refresh(){const current=++generation.current;setLoading(true);setError('');try{const data=await load(taskId);if(current!==generation.current)return;setItems(data);setAmounts(Object.fromEntries(data.map(x=>[x.product_id,x.can_allocate])));}catch(e:any){if(current===generation.current)setError(e.message);}finally{if(current===generation.current)setLoading(false);}}
- useEffect(()=>{void refresh();const changed=()=>void refresh();window.addEventListener(receiptChangedEvent,changed);return()=>{generation.current++;window.removeEventListener(receiptChangedEvent,changed);};},[taskId,load]);
+ useEffect(()=>{void refresh();const changed=()=>{eventRefresh.current=refresh();};window.addEventListener(receiptChangedEvent,changed);return()=>{generation.current++;window.removeEventListener(receiptChangedEvent,changed);};},[taskId,load]);
  async function useStock(item:StageSupplyItem){if(inFlight.current||disabled||!online||!canAllocate)return;
   const quantity=amounts[item.product_id]||0;if(quantity<=0)return;
   const signature=JSON.stringify([taskId,item.product_id,quantity]);if(retry.current?.signature!==signature)retry.current={signature,command:{task_id:taskId,product_id:item.product_id,quantity,request_key:crypto.randomUUID()}};
   inFlight.current=true;setBusy(item.product_id);setError('');setSuccess('');
-  try{await allocate(retry.current.command);retry.current=null;setSuccess('ماندهٔ مواد به این سفارش اختصاص یافت. موجودی کل تغییری نکرد.');await refresh();onChanged?.();}catch(e:any){setError(e.message||'نتیجهٔ تخصیص مشخص نیست؛ همین درخواست را دوباره امتحان کنید.');}finally{inFlight.current=false;setBusy('');}
+  try{
+   await allocate(retry.current.command);retry.current=null;
+   setSuccess('ماندهٔ مواد به این سفارش اختصاص یافت. موجودی کل تغییری نکرد.');
+   // The production gateway already emitted a refresh. Injected gateways may not.
+   if(allocate===allocateStageSupply)await eventRefresh.current;
+   else await refresh();
+   onChanged?.();
+  }catch(e:any){setError(e.message||'نتیجهٔ تخصیص مشخص نیست؛ همین درخواست را دوباره امتحان کنید.');}finally{inFlight.current=false;setBusy('');}
  }
- return <Card className="my-3" dir="rtl"><div className="flex flex-wrap items-center justify-between gap-2 mb-3"><strong>مواد موجود در این مرحله</strong><Button disabled={!!busy||!online} onClick={()=>void refresh()}>تازه‌سازی موجودی</Button></div>
+ return <Card className="my-3" dir="rtl"><div className="flex flex-wrap items-center justify-between gap-2 mb-3"><strong>مواد موجود در این مرحله</strong><Button disabled={!!busy||!online||loading} onClick={()=>void refresh()}>تازه‌سازی موجودی</Button></div>
   {error&&<Alert type="error" message={error}/>} {success&&<Alert type="success" role="status" message={success}/>}
   <Spin spinning={loading}>{items.map(item=><article key={item.product_id} className="rounded-lg border p-3 my-3">
    <strong>{item.name}</strong>

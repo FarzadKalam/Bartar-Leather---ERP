@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+fail() {
+  printf 'RELEASE_ERROR=%s\n' "$*" >&2
+  exit 1
+}
+
+stage_status() {
+  printf 'RELEASE_STAGE=%s\n' "$1"
+}
+
+if (( $# < 1 || $# > 2 )); then
+  fail 'Provide the staging directory and optional deploy path'
+fi
+
+stage_status 'validate package'
+stage=$(realpath -e -- "$1")
+deploy_root=$(realpath -e -- "${2:-/var/www/erp-mehrbanoo}")
+dist="$stage/dist"
+manifest="$stage/dist.sha256"
+current="$deploy_root/current"
+database='supabase-db'
+
+[[ "$stage" != / && "$deploy_root" != / && -d "$dist" && -L "$current" ]] ||
+  fail 'Expected a staging directory and an existing release symlink'
+[[ -d "$deploy_root/releases" ]] || fail 'The deployment releases directory is missing'
+for file in "$manifest" "$stage/preflight-installed.sql"; do
+  [[ -f "$file" && ! -L "$file" && -s "$file" ]] || fail 'The release bundle is missing a required artifact'
+done
+[[ ! -L "$dist" && -z "$(find "$dist" ! -type d ! -type f -print -quit)" ]] ||
+  fail 'The release files must not contain links or special files'
+
+verify_files() {
+  (
+    cd -- "$1"
+    find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | cmp -s -- - "$manifest"
+  )
+}
+
+verify_files "$dist" || fail 'Staged files differ from the approved CI manifest'
+
+shopt -s nullglob
+login=("$dist"/assets/Login-*.js)
+[[ ${#login[@]} == 1 ]] && grep -Fq '"2.23.2"' "${login[0]}" || fail 'Expected the ERP 2.23.2 frontend version marker'
+stage_status 'verified ERP 2.23.2 frontend marker'
+
+stage_status 'lock and check deployment'
+exec 9>"$deploy_root/.release.lock"
+flock -w 15 9 || fail 'Another release is holding the deployment lock'
+previous=$(readlink -f -- "$current")
+[[ "$previous" == "$deploy_root/releases/"* && -d "$previous" ]] ||
+  fail 'The active release is outside the expected releases directory'
+
+stage_status 'backup and validate'
+backup_dir=$(
+  umask 077
+  mkdir -p -- "$HOME/backups"
+  mktemp -d "$HOME/backups/pre-2232-XXXXXX"
+)
+(
+  umask 077
+  timeout 150s docker exec "$database" pg_dump -U postgres -d postgres -Fc > "$backup_dir/database.dump"
+  test -s "$backup_dir/database.dump"
+  timeout 90s docker exec -i "$database" pg_restore --list < "$backup_dir/database.dump" > "$backup_dir/database.contents"
+  test -s "$backup_dir/database.contents"
+  timeout 90s docker exec -i "$database" pg_restore --file=/dev/null < "$backup_dir/database.dump"
+  printf '%s\n' "$previous" > "$backup_dir/previous-release.txt"
+  tar -C "$previous" -czf "$backup_dir/frontend.tar.gz" .
+  tar -tzf "$backup_dir/frontend.tar.gz" >/dev/null
+  (
+    cd -- "$backup_dir"
+    sha256sum database.dump frontend.tar.gz > backup.sha256
+  )
+)
+stage_status 'database and frontend backups verified'
+
+stage_status 'verify inactive copy'
+release_dir=$(mktemp -d "$deploy_root/releases/$(date -u +%Y%m%d%H%M%S)-2232-XXXXXX")
+cp -R -- "$dist/." "$release_dir"
+chmod -R u=rwX,go=rX "$release_dir"
+verify_files "$release_dir" || fail 'The inactive release differs from the approved CI manifest'
+
+stage_status 'verify installed ERP 2.23.1 production diagnostics'
+preflight="$stage/preflight-installed.sql"
+[[ "$(head -n 1 "$preflight")" == 'BEGIN READ ONLY;' && "$(tail -n 1 "$preflight")" == 'ROLLBACK;' ]] &&
+  grep -Fq 'ERP 2.23.1 production diagnostics' "$preflight" || fail 'Expected the installed diagnostics check'
+timeout 150s docker exec -i -e 'PGOPTIONS=-c default_transaction_read_only=on -c lock_timeout=5000 -c statement_timeout=60000' \
+  "$database" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < "$preflight" ||
+  fail 'Installed production diagnostics validation failed'
+stage_status 'installed production diagnostics verified in read-only transaction'
+
+stage_status 'activate and verify release'
+[[ "$(readlink -f -- "$current")" == "$previous" ]] || fail 'Another process changed the active release'
+link_stage=$(mktemp -d "$deploy_root/.activate-XXXXXX")
+cleanup_link() {
+  rm -f -- "$link_stage/current"
+  rmdir -- "$link_stage"
+}
+trap cleanup_link EXIT
+
+ln -s -- "$release_dir" "$link_stage/current"
+mv -Tf -- "$link_stage/current" "$current"
+if [[ "$(readlink -f -- "$current")" != "$release_dir" ]] || ! verify_files "$current"; then
+  if [[ "$(readlink -f -- "$current")" == "$release_dir" ]]; then
+    ln -s -- "$previous" "$link_stage/current"
+    mv -Tf -- "$link_stage/current" "$current"
+  fi
+  fail 'Active release hashes differ from the approved CI manifest'
+fi
+
+printf 'RELEASE_PATH=%s\n' "$release_dir"

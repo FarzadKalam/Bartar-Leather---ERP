@@ -21,11 +21,21 @@ html.worker-portal-mode,html.worker-portal-mode body,html.worker-portal-mode #ro
 .worker-app .worker-line .ant-btn{min-height:44px;height:auto;white-space:normal}
 .worker-app .worker-line details{padding:8px;background:#fff;border-radius:8px;margin-block:10px}
 .worker-app h3{margin-top:24px;padding-bottom:10px;border-bottom:2px solid #d4e1dc}
-.companion-operation{min-height:100dvh;background:#f4f8f5;padding:12px;max-width:100%;overflow-x:hidden}
+/* The desktop app locks html, body and #root. Companion pages scroll inside this viewport. */
+.companion-operation{
+  box-sizing:border-box;
+  height:100vh;
+  height:100dvh;
+  max-width:100%;
+  overflow-x:hidden;
+  overflow-y:auto;
+  background:#f4f8f5;
+  padding:12px;
+}
 .companion-operation>header{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:12px;margin-bottom:16px;background:white;border:1px solid #d4e1dc;border-radius:16px}
 .companion-operation .ant-modal{max-width:calc(100vw - 20px)}
 .companion-operation .ant-btn{white-space:normal;height:auto;min-height:44px}
-@media(max-width:600px){.companion-operation{padding:6px}.companion-operation .ant-table-content{overflow-x:auto!important}.companion-operation .ant-steps{overflow-x:auto}.companion-operation .ant-input,.companion-operation .ant-select-selector{font-size:16px!important}}
+@media(max-width:600px){.companion-operation{padding:6px;padding-bottom:calc(12px + env(safe-area-inset-bottom,0px))}.companion-operation .ant-table-content{overflow-x:auto!important}.companion-operation .ant-steps{overflow-x:auto}.companion-operation .ant-input,.companion-operation .ant-select-selector{font-size:16px!important}}
 /* Companion forms use labeled vertical records rather than clipped desktop columns. */
 @media(max-width:600px){
 .companion-operation .ant-card-body{padding:10px!important}

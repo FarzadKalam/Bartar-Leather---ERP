@@ -1,12 +1,12 @@
-name: ERP 2.23.1 release
+name: ERP 2.23.2 release
 
 on:
   push:
-    branches: [codex/release-2.23.1]
+    branches: [codex/release-2.23.2]
   workflow_dispatch:
     inputs:
       deploy:
-        description: Activate the verified 2.23.1 release after the SSH probe
+        description: Activate the verified 2.23.2 release after the SSH probe
         type: boolean
         default: false
 
@@ -23,7 +23,7 @@ defaults:
 
 jobs:
   ci:
-    if: github.repository == 'FarzadKalam/Bartar-Leather---ERP' && github.ref == 'refs/heads/codex/release-2.23.1'
+    if: github.repository == 'FarzadKalam/Bartar-Leather---ERP' && github.ref == 'refs/heads/codex/release-2.23.2'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -36,12 +36,14 @@ jobs:
           cache: npm
       - name: Confirm version and install dependencies
         run: |
-          node -e "if (require('./package.json').version !== '2.23.1' || require('./package-lock.json').version !== '2.23.1') process.exit(1)"
+          node -e "const lock = require('./package-lock.json'); if ([require('./package.json').version, lock.version, lock.packages[''].version].some(v => v !== '2.23.2')) process.exit(1)"
+          bash -n scripts/release-2232-remote.sh
           npm ci
       - name: Check TypeScript and run catalog, inventory and production tests
         run: |
           npm run typecheck
           npm run test:product-catalog
+          node tests/receiptRefresh.test.mjs
           npm install --prefix .tmp-tests/pg-validation --no-save --package-lock=false --ignore-scripts @electric-sql/pglite@0.5.11
           for test in productionOperations productionStageShelfGuard productionReceipts cuttingReceipts cuttingConversion stageRouteReceipts receiptBatch productionOutputVariants workerPortalDatabase workerTaskOutputDatabase legacyMaterialRoutes mixedLeatherCompletion workerMaterialCases productionStationInventory mobileInvoice mobileOrderAccess qrSelection workerHistory workerSummaryDatabase stageSupply stageSupplyPatterns stageSupplyDelivery stageSupplySurplus stageSupplySettlement productionDiagnostics productionReceiptDiagnostics; do
             node "tests/$test.test.mjs"
@@ -68,23 +70,30 @@ jobs:
           assert.ok(publicKey, 'The build requires the production public API key');
           JS
           npm run build
-      - name: Package the exact build and production diagnostics checks
+      - name: Package the verified frontend with the read-only ERP 2.23.1 diagnostics check
         run: |
           test -s dist/index.html
+          shopt -s nullglob
+          login=(dist/assets/Login-*.js)
+          [[ ${#login[@]} == 1 ]] && grep -Fq '"2.23.2"' "${login[0]}" || {
+            echo "::error::Expected the 2.23.2 version marker in the compiled login page."
+            exit 1
+          }
+          for asset in 'CompanionOperationLayout-*.js' 'Layout-*.js' 'ProductionGroupOrderWizard-*.js' 'WorkerPortal-*.js' 'worker-*.css'; do
+            compgen -G "dist/assets/$asset" >/dev/null || { echo "::error::Missing companion asset $asset"; exit 1; }
+          done
           test -s dist/templates/production-bom.xlsx
           test -z "$(find dist \( -type l -o -name '.env*' -o -name '*.pem' -o -name '*.key' \) -print -quit)"
           mkdir release-package
           cp -a dist release-package/dist
           (cd release-package/dist && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > release-package/dist.sha256
-          node scripts/release-2231-preflight.mjs --migration > release-package/preflight.sql
           node scripts/release-2231-preflight.mjs --installed > release-package/preflight-installed.sql
-          node scripts/release-2231-preflight.mjs --apply > release-package/migration.sql
-          cp scripts/release-2231-remote.sh release-package/remote.sh
-          tar -C release-package -czf release.tar.gz dist dist.sha256 preflight.sql preflight-installed.sql migration.sql remote.sh
+          cp scripts/release-2232-remote.sh release-package/remote.sh
+          tar -C release-package -czf release.tar.gz dist dist.sha256 preflight-installed.sql remote.sh
           sha256sum release.tar.gz > release.tar.gz.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: erp-2.23.1-${{ github.sha }}
+          name: erp-2.23.2-${{ github.sha }}
           path: |
             release.tar.gz
             release.tar.gz.sha256
@@ -92,7 +101,7 @@ jobs:
           retention-days: 7
 
   production:
-    if: github.repository == 'FarzadKalam/Bartar-Leather---ERP' && github.ref == 'refs/heads/codex/release-2.23.1'
+    if: github.repository == 'FarzadKalam/Bartar-Leather---ERP' && github.ref == 'refs/heads/codex/release-2.23.2'
     needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 18
@@ -286,8 +295,8 @@ jobs:
       - uses: actions/download-artifact@v4
         if: needs.ci.result == 'success' && (github.event_name == 'push' || inputs.deploy)
         with:
-          name: erp-2.23.1-${{ github.sha }}
-      - name: Verify uploaded bytes, back up PostgreSQL, test, migrate and activate
+          name: erp-2.23.2-${{ github.sha }}
+      - name: Verify uploaded bytes, back up, check installed diagnostics and activate the frontend
         if: needs.ci.result == 'success' && (github.event_name == 'push' || inputs.deploy)
         env:
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH || '/var/www/erp-mehrbanoo' }}
@@ -296,11 +305,11 @@ jobs:
           sha256sum --strict --check release.tar.gz.sha256
           digest="$(sha256sum release.tar.gz | cut -d ' ' -f 1)"
           ssh_args=(-F "$RUNNER_TEMP/erp-ssh/config")
-          stage="$(timeout 20 ssh "${ssh_args[@]}" erp-production 'umask 077; mktemp -d /tmp/erp-release-2231.XXXXXXXX' 2>"$RUNNER_TEMP/erp-ssh/stage.log")" || {
+          stage="$(timeout 20 ssh "${ssh_args[@]}" erp-production 'umask 077; mktemp -d /tmp/erp-release-2232.XXXXXXXX' 2>"$RUNNER_TEMP/erp-ssh/stage.log")" || {
             echo "::error::Failed to allocate the inactive server staging directory."
             exit 1
           }
-          [[ "$stage" =~ ^/tmp/erp-release-2231\.[a-zA-Z0-9]{8}$ ]]
+          [[ "$stage" =~ ^/tmp/erp-release-2232\.[a-zA-Z0-9]{8}$ ]]
           if ! timeout 90 scp "${ssh_args[@]}" release.tar.gz "erp-production:$stage/release.tar.gz" >"$RUNNER_TEMP/erp-ssh/upload.log" 2>&1; then
             echo "::error::Transfer to the inactive ERP staging directory failed."
             exit 1
@@ -332,27 +341,39 @@ jobs:
           (cd dist && sha256sum --strict --check ../dist.sha256 > /dev/null)
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
-          import { readFile } from 'node:fs/promises';
+          import { readFile, readdir } from 'node:fs/promises';
           import { createHash } from 'node:crypto';
           const index = await readFile('dist/index.html');
           const main = [...index.toString('utf8').matchAll(/(?:src|href)="(\/?assets\/[\w.-]+)"/g)]
             .map(([, p]) => `/${p.replace(/^\//, '')}`);
           assert.ok(main.some(path => path.endsWith('.js')), 'Built HTML has no primary JavaScript asset');
           assert.ok(main.some(path => path.endsWith('.css')), 'Built HTML has no primary stylesheet');
-          const paths = ['/', '/work', '/templates/production-bom.xlsx', '/worker.webmanifest', ...main];
+          const assets = await readdir('dist/assets');
+          function chunk(prefix, ext) {
+            const matches = assets.filter(name => name.startsWith(prefix + '-') && name.endsWith(ext));
+            assert.equal(matches.length, 1, 'Missing or ambiguous build asset: ' + prefix);
+            return '/assets/' + matches[0];
+          }
+          const login = chunk('Login', '.js');
+          const layouts = [chunk('CompanionOperationLayout', '.js'), chunk('Layout', '.js'), chunk('ProductionGroupOrderWizard', '.js'),
+            chunk('WorkerPortal', '.js'), chunk('worker', '.css')];
+          const pages = new Set(['/', '/work', '/production_group_orders/create?companion=1']);
+          const paths = [...pages, '/templates/production-bom.xlsx', '/worker.webmanifest', ...main, login, ...layouts];
           const digest = bytes => createHash('sha256').update(bytes).digest('hex');
           for (let attempt = 1; attempt <= 3; attempt++) {
             try {
               for (const path of new Set(paths)) {
-                const file = path === '/' || path === '/work' ? 'dist/index.html' : `dist${path}`;
+                const file = pages.has(path) ? 'dist/index.html' : `dist${path}`;
                 const response = await fetch(new URL(path, 'https://mehrbanoo.tazesystem.ir'), {
                   signal: AbortSignal.timeout(12000),
                   headers: { 'cache-control': 'no-cache' },
                 });
                 assert.equal(response.status, 200, `HTTP failed for ${path}`);
-                assert.equal(digest(Buffer.from(await response.arrayBuffer())), digest(await readFile(file)), `HTTP bytes differ for ${path}`);
+                const bytes = Buffer.from(await response.arrayBuffer());
+                assert.equal(digest(bytes), digest(await readFile(file)), `HTTP bytes differ for ${path}`);
+                if (path === login) assert.ok(bytes.includes('"2.23.2"'), 'Public ERP version marker mismatch');
               }
-              console.log('Verified HTTP responses and file hashes for the dashboard, companion, primary assets and BOM template.');
+              console.log('Verified ERP 2.23.2, HTTP responses and file hashes for the dashboard, companion, order wizard, primary assets and BOM template.');
               break;
             } catch (error) {
               if (attempt === 3) throw error;

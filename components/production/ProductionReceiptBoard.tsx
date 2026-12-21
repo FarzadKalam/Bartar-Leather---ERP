@@ -1,12 +1,13 @@
 import ReceiptBatchActions from './ReceiptBatchActions';
 import StageSupplyApproval from './StageSupplyApproval';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Empty, Input, InputNumber, Modal, Space, Tag } from 'antd';
 import { listReceipts, receiptAction, receiptChangedEvent, receiptError } from '../../utils/productionReceipts';
 import { pendingReceiptAmount, receiptTotals, validateReceiptAmounts, type ProductionReceipt } from '../../utils/productionReceiptModel';
 
 const labels = { draft: 'پیش‌نویس؛ بدون اثر بر موجودی', sent: 'در انتظار دریافت', partial: 'دریافت ناقص؛ مانده باز است', received: 'دریافت کامل', cancelled: 'لغوشده' };
-const number = (n: number) => Number(n).toLocaleString('fa-IR', { maximumFractionDigits: 6 });
+const formatter = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 6 });
+const number = (n: number) => formatter.format(Number(n));
 export default function ProductionReceiptBoard({ orderIds, onChanged, taskId, direction }: { orderIds: string[]; onChanged?: () => void; taskId?:string; direction?:'incoming'|'outgoing' }) {
   const key = [...new Set(orderIds)].sort().join(',');
   const [receipts, setReceipts] = useState<ProductionReceipt[]>([]), [error, setError] = useState('');
@@ -14,15 +15,40 @@ export default function ProductionReceiptBoard({ orderIds, onChanged, taskId, di
   const [actionError, setActionError] = useState(''), [success, setSuccess] = useState('');
   const [quantities, setQuantities] = useState<Record<string, number>>({}), [reason, setReason] = useState('');
   const inFlight = useRef(false), retry = useRef<{ signature: string; id: string } | null>(null);
+  const generation = useRef(0), eventRefresh = useRef<Promise<void>>();
+  const [refreshing, setRefreshing] = useState(true);
   const selected = receipts.find(r => r.id === selectedId);
   const refresh = useCallback(async () => {
-    try { const data=await listReceipts(key ? key.split(',') : []); setReceipts(taskId && direction ? data.filter(r=>(direction==='incoming'?r.destination_task_id:r.source_task_id)===taskId) : data); setError(''); } catch (e) { setError(receiptError(e,'خواندن رسیدها').message); }
+    const current = ++generation.current;
+    setRefreshing(true);
+    try {
+      const data = await listReceipts(key ? key.split(',') : []);
+      if (current !== generation.current) return;
+      setReceipts(taskId && direction ? data.filter(r => (direction==='incoming' ? r.destination_task_id : r.source_task_id) === taskId) : data);
+      setError('');
+    } catch (e) {
+      if (current === generation.current) setError(receiptError(e,'خواندن رسیدها').message);
+    } finally {
+      if (current === generation.current) setRefreshing(false);
+    }
   }, [key,taskId,direction]);
-  useEffect(() => { void refresh(); const changed = () => { void refresh(); };
-    window.addEventListener(receiptChangedEvent, changed); return () => window.removeEventListener(receiptChangedEvent, changed);
+  useEffect(() => {
+    setReceipts([]); setSelectedId(null); setError(''); setSuccess('');
+    void refresh();
+    const changed = () => { eventRefresh.current = refresh(); };
+    window.addEventListener(receiptChangedEvent, changed);
+    return () => { generation.current++; window.removeEventListener(receiptChangedEvent, changed); };
   }, [refresh]);
   useEffect(() => { const openReceipt = (event: Event) => { const detail=(event as CustomEvent<string | {id:string;taskId?:string}>).detail; if ((typeof detail==='string' ? undefined : detail.taskId)!==taskId) return; setSelectedId(typeof detail==='string'?detail:detail.id); setQuantities({}); setReason(''); setActionError(''); void refresh(); }; window.addEventListener('open-production-receipt',openReceipt); return () => window.removeEventListener('open-production-receipt',openReceipt); },[refresh,taskId]);
-  const open = (r: ProductionReceipt) => { setActionError(''); setSuccess(''); setSelectedId(r.id); setQuantities({}); setReason(''); retry.current = null; };
+  const cards = useMemo(() => {
+    const open = (r: ProductionReceipt) => { setActionError(''); setSuccess(''); setSelectedId(r.id); setQuantities({}); setReason(''); retry.current = null; };
+    return receipts.map(r => <div key={r.id} className="rounded-lg border p-3">
+      <strong>تحویل {number(r.number)} — {r.stage_name}</strong><p>{r.order_name}</p><Tag>{labels[r.status]}</Tag>
+      {r.returned_at && <Tag>ماندهٔ سفارش به مبدأ برگشت خورده</Tag>}
+      <p className="my-2 text-sm">{r.sender_name} ← {r.receiver_name}</p>
+      <Button onClick={() => open(r)}>{r.status === 'draft' ? 'بازکردن / تأیید ارسال' : ['sent','partial'].includes(r.status) ? 'بازکردن / ثبت دریافت' : 'مشاهدهٔ سابقه'}</Button>
+    </div>);
+  }, [receipts]);
   const act = async (action: 'send' | 'receive' | 'cancel') => {
     if (!selected || inFlight.current) return;
     setActionError(''); setSuccess('');
@@ -34,7 +60,8 @@ export default function ProductionReceiptBoard({ orderIds, onChanged, taskId, di
     if (retry.current?.signature !== signature) retry.current = { signature, id: crypto.randomUUID() };
     try {
       await receiptAction(selected.id, selected.revision, action, quantities, reason, retry.current.id);
-      setQuantities({}); setReason(''); retry.current = null; await refresh(); onChanged?.();
+      // receiptAction already emitted the change event. Wait for that read.
+      setQuantities({}); setReason(''); retry.current = null; await eventRefresh.current; onChanged?.();
       setSelectedId(null);
       setSuccess(action === 'send' ? 'ارسال ثبت شد؛ موجودی مقصد تا تأیید دریافت قابل استفاده نیست.' : action === 'receive' ? 'فقط مقدار دریافت واقعی به موجودی مقصد اضافه شد.' : 'پیش‌نویس لغو شد؛ موجودی تغییری نکرد.');
     } catch (e) {
@@ -43,17 +70,13 @@ export default function ProductionReceiptBoard({ orderIds, onChanged, taskId, di
     }
     finally { inFlight.current = false; setLoading(false); }
   };
-  return <Card title={direction==='incoming'?'دریافت‌های این مرحله و تأیید دریافت':direction==='outgoing'?'خروجی‌های این مرحله و تأیید ارسال':'ارسال و دریافت مواد'} extra={<Button onClick={() => void refresh()}>به‌روزرسانی تحویل‌ها</Button>} className="my-3" dir="rtl">
+  return <Card title={direction==='incoming'?'دریافت‌های این مرحله و تأیید دریافت':direction==='outgoing'?'خروجی‌های این مرحله و تأیید ارسال':'ارسال و دریافت مواد'} extra={<Button loading={refreshing} onClick={() => void refresh()}>به‌روزرسانی تحویل‌ها</Button>} className="my-3" dir="rtl">
     {success && <Alert type="success" showIcon message={success} closable onClose={() => setSuccess('')} />}
     <p className="mb-3 text-sm">۱. ذخیرهٔ پیش‌نویس ← ۲. تأیید ارسال توسط تحویل‌دهنده ← ۳. ثبت مقدار واقعی توسط تحویل‌گیرنده</p>
-    {taskId && <ReceiptBatchActions receipts={receipts} onChanged={()=>{void refresh();onChanged?.();}}/>}
-    {error ? <Alert type="warning" message={error} /> : receipts.length === 0 ? <Empty description="هنوز فرم جدیدی ثبت نشده؛ فرم‌های قبلی در سوابق تحویل هستند." /> :
-      <div className="grid gap-3 md:grid-cols-2">{receipts.map(r => <div key={r.id} className="rounded-lg border p-3">
-        <strong>تحویل {number(r.number)} — {r.stage_name}</strong><p>{r.order_name}</p><Tag>{labels[r.status]}</Tag>
-        {r.returned_at && <Tag>ماندهٔ سفارش به مبدأ برگشت خورده</Tag>}
-        <p className="my-2 text-sm">{r.sender_name} ← {r.receiver_name}</p>
-        <Button onClick={() => open(r)}>{r.status === 'draft' ? 'بازکردن / تأیید ارسال' : ['sent','partial'].includes(r.status) ? 'بازکردن / ثبت دریافت' : 'مشاهدهٔ سابقه'}</Button>
-      </div>)}</div>}
+    {taskId && <ReceiptBatchActions receipts={receipts} onChanged={()=>onChanged?.()}/>}
+    {error ? <Alert type="warning" message={error} /> : receipts.length === 0 ?
+      (refreshing ? <p role="status">در حال دریافت رسیدها…</p> : <Empty description="هنوز فرم جدیدی ثبت نشده؛ فرم‌های قبلی در سوابق تحویل هستند." />) :
+      <div className="grid gap-3 md:grid-cols-2">{cards}</div>}
     <Modal open={!!selected} onCancel={() => { if (!loading) setSelectedId(null); }} title={selected ? `تحویل ${number(selected.number)} به ${selected.stage_name}` : ''}
       zIndex={12000}
       width={880} style={{ top: 24, maxWidth: 'calc(100vw - 24px)' }} styles={{ body: { maxHeight: 'calc(100dvh - 190px)', overflowY: 'auto' } }}

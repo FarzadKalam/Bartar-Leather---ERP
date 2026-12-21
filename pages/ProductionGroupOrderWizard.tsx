@@ -41,7 +41,7 @@ import { resolveUnitConversionWidthMm } from '../utils/unitConversions';
 import { isProductionOrderPanelExpanded } from '../utils/productionOrderPanels';
 import { toPersianNumber } from '../utils/persianNumberFormatter';
 import { prepareProductionMoves, type TaskChange, type OrderChange } from '../utils/productionTransaction';
-import { saveReceiptDrafts, confirmLegacyReceipt, productionTransitShelf } from '../utils/productionReceipts';
+import { saveReceiptDrafts, confirmLegacyReceipt, productionTransitShelf, receiptChangedEvent } from '../utils/productionReceipts';
 import { materialGroupKey, stageKey, warehouse } from '../utils/productionStagePlan';
 import ProductionReceiptBoard from '../components/production/ProductionReceiptBoard';
 import { CREATE_NEW_BUNDLE_VALUE, USE_SOURCE_BUNDLE_VALUE, hasTargetBundleSelection, isCreateNewBundleValue, isUseSourceBundleValue } from '../utils/productionBundles';
@@ -246,6 +246,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
   const location = useLocation();
   const { message: msg } = App.useApp();
   const locationState = (location.state || {}) as PageLocationState;
+  const companion = new URLSearchParams(location.search).get('companion') === '1';
 
   const [loading, setLoading] = useState(true);
   const [initialized, setInitialized] = useState(false);
@@ -264,6 +265,11 @@ const ProductionGroupOrderWizard: React.FC = () => {
   const [availableOrders, setAvailableOrders] = useState<ProductionOrderRecord[]>([]);
   const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
   const [selectedOrders, setSelectedOrders] = useState<ProductionOrderRecord[]>([]);
+  const selectedRequest = useRef(0);
+  const stageRequest = useRef(0);
+  const editorRequest = useRef(0);
+  const setupRequest = useRef(0);
+  const [setupLoading, setSetupLoading] = useState(false);
   const [orderRowsMap, setOrderRowsMap] = useState<Record<string, any[]>>({});
   const [orderQuantityMap, setOrderQuantityMap] = useState<Record<string, number>>({});
 
@@ -274,7 +280,6 @@ const ProductionGroupOrderWizard: React.FC = () => {
   const [isChangingStep, setIsChangingStep] = useState(false);
   const materialSaveHandlersRef = useRef(new Map<string, () => Promise<boolean>>());
   const [startMaterials, setStartMaterials] = useState<StartMaterialGroup[]>([]);
-  const productWidthMmByProductRef = useRef<Record<string, number | null>>({});
   const [sourceBundleOptionsByProduct, setSourceBundleOptionsByProduct] = useState<Record<string, {
     label: string;
     value: string;
@@ -285,19 +290,20 @@ const ProductionGroupOrderWizard: React.FC = () => {
     sourceDisabled?: boolean;
   }[]>>({});
   const [destinationBundleOptions, setDestinationBundleOptions] = useState<DestinationBundleOption[]>([]);
-  useEffect(() => {
-    if (currentStep !== 3) return;
-    let active = true;
-    void loadDestinationBundleOptions(supabase as any)
-      .then((options) => { if (active) setDestinationBundleOptions(options); })
-      .catch((error) => console.warn('Could not load destination bundles', error));
-    return () => { active = false; };
-  }, [currentStep]);
   const [startFormMode, setStartFormMode] = useState<'list' | 'create'>('list');
   const [startStageTaskOptions, setStartStageTaskOptions] = useState<StartStageTaskOption[]>([]);
   const [startStageForms, setStartStageForms] = useState<StartStageFormRow[]>([]);
   const [startFormsLoading, setStartFormsLoading] = useState(false);
   const [startFormEditorOpen, setStartFormEditorOpen] = useState(false);
+  useEffect(() => {
+    if (currentStep !== 3 || (startFormMode !== 'create' && !startFormEditorOpen)) return;
+    let active = true;
+    setDestinationBundleOptions([]);
+    void loadDestinationBundleOptions(supabase as any)
+      .then(options => { if (active) setDestinationBundleOptions(options); })
+      .catch(() => { if (active) msg.error('بسته‌های مقصد بارگذاری نشدند. فرم تحویل را دوباره باز کنید.'); });
+    return () => { active = false; };
+  }, [currentStep, startFormMode, startFormEditorOpen, msg]);
   const [startFormEditorLoading, setStartFormEditorLoading] = useState(false);
   const [startFormEditorTaskId, setStartFormEditorTaskId] = useState<string | null>(null);
   const [startFormEditorTaskName, setStartFormEditorTaskName] = useState<string>('مرحله');
@@ -312,7 +318,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
   const [startFormEditorReceiverConfirmation, setStartFormEditorReceiverConfirmation] = useState<StageHandoverConfirm>({ confirmed: false });
   const [orderPanelsExpanded, setOrderPanelsExpanded] = useState<Record<string, boolean>>({});
   const [materialOrderLoaded, setMaterialOrderLoaded] = useState<Record<string, boolean>>({});
-  const [materialsStepLoading, setMaterialsStepLoading] = useState(false);
+  const [materialsStepLoading, setMaterialsStepLoading] = useState(true);
   const [startStepPreparing, setStartStepPreparing] = useState(false);
   const [setupBomFilter, setSetupBomFilter] = useState<string | null>(null);
 
@@ -327,15 +333,14 @@ const ProductionGroupOrderWizard: React.FC = () => {
     []
   );
 
-  // Deep-link from dashboard: opening a grouped production order should land
-  // on the final progress step, while preserving the wizard's normal state.
+  // Resolve the incoming step before mounting any expensive stage editors.
+  const stepParam = new URLSearchParams(location.search).get('step');
+  const requestedStep = stepParam && Number.isInteger(Number(stepParam))
+    ? Math.max(0, Math.min(steps.length - 1, Number(stepParam) - 1))
+    : null;
   useEffect(() => {
-    if (!initialized || !routeGroupId) return;
-    const requestedStep = Number(new URLSearchParams(location.search).get('step'));
-    if (!Number.isFinite(requestedStep)) return;
-    const boundedStep = Math.max(0, Math.min(steps.length - 1, requestedStep - 1));
-    setCurrentStep((previous) => previous === boundedStep ? previous : boundedStep);
-  }, [initialized, location.search, routeGroupId, steps.length]);
+    if (routeGroupId && requestedStep !== null) setCurrentStep(requestedStep);
+  }, [routeGroupId, requestedStep]);
 
   const gridBlock = useMemo(() => {
     const moduleConfig = MODULES.production_orders;
@@ -382,6 +387,9 @@ const ProductionGroupOrderWizard: React.FC = () => {
     () => new Map(selectedOrderRows.map((order) => [String(order.id), order])),
     [selectedOrderRows]
   );
+  // A status/revision refresh must not reload task history or close a delivery being edited.
+  const orderLabels = useRef(selectedOrderMap);
+  useEffect(() => { orderLabels.current = selectedOrderMap; }, [selectedOrderMap]);
 
   const startStageOptionMap = useMemo(() => {
     const map = new Map<string, StartStageTaskOption>();
@@ -468,7 +476,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
         return;
       }
       setCurrentUserId(user.id);
-      if (new URLSearchParams(location.search).get('companion') === '1') {
+      if (companion) {
         const {data,error}=await supabase.rpc('can_place_production_order');
         setCanEditGroup(!error && data === true);
         return;
@@ -486,7 +494,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
     } catch {
       setCanEditGroup(false);
     }
-  }, []);
+  }, [companion]);
 
   const loadGridOptions = useCallback(async () => {
     const [{ data: products }, { data: options }] = await Promise.all([
@@ -574,33 +582,26 @@ const ProductionGroupOrderWizard: React.FC = () => {
     });
   }, []);
 
-  const loadSelectableOrders = useCallback(async (currentSelectedIds: string[]) => {
-    const selectFields = 'id,name,system_code,status,quantity,bom_id,grid_materials,production_moves,production_shelf_id,production_stages_draft,production_revision';
-    const { data: pendingRows, error: pendingError } = await supabase
-      .from('production_orders')
-      .select(selectFields)
-      .eq('status', 'pending')
-      .order('created_at', { ascending: false });
-    if (pendingError) throw pendingError;
-
-    const byId = new Map<string, ProductionOrderRecord>();
-    (pendingRows || []).forEach((row: any) => byId.set(String(row.id), row as ProductionOrderRecord));
-
-    const selectedIds = currentSelectedIds.map((item) => String(item)).filter(Boolean);
-    if (selectedIds.length > 0) {
-      const { data: selectedRows, error: selectedError } = await supabase
+  const loadSelectableOrders = useCallback(async () => {
+    const request = ++setupRequest.current;
+    setSetupLoading(true);
+    try {
+      const { data: pendingRows, error: pendingError } = await supabase
         .from('production_orders')
-        .select(selectFields)
-        .in('id', selectedIds);
-      if (selectedError) throw selectedError;
-      (selectedRows || []).forEach((row: any) => byId.set(String(row.id), row as ProductionOrderRecord));
+        .select('id,name,system_code,status,quantity,bom_id')
+        .eq('status', 'pending')
+        .order('created_at', { ascending: false });
+      if (request !== setupRequest.current) return;
+      if (pendingError) throw pendingError;
+      const hydratedRows = await hydrateOrderRows(pendingRows || []);
+      if (request === setupRequest.current) setAvailableOrders(hydratedRows);
+    } finally {
+      if (request === setupRequest.current) setSetupLoading(false);
     }
-
-    const hydratedRows = await hydrateOrderRows(Array.from(byId.values()));
-    setAvailableOrders(hydratedRows);
   }, [hydrateOrderRows]);
 
-  const loadSelectedOrders = useCallback(async (orderIds: string[], replaceRows: boolean) => {
+  const loadSelectedOrders = useCallback(async (orderIds: string[], replaceRows: boolean, refreshGroupId?: string | null) => {
+    const request = ++selectedRequest.current;
     const ids = orderIds.map((item) => String(item)).filter(Boolean);
     if (!ids.length) {
       setSelectedOrders([]);
@@ -611,12 +612,20 @@ const ProductionGroupOrderWizard: React.FC = () => {
       return;
     }
 
-    const selectFields = '*';
+    const selectFields = 'id,name,system_code,status,quantity,bom_id,grid_materials,production_moves,production_shelf_id,production_stages_draft,production_revision';
     const { data: rows, error } = await supabase.from('production_orders').select(selectFields).in('id', ids);
+    if (request !== selectedRequest.current) return;
     if (error) throw error;
 
     const rowMap = new Map<string, ProductionOrderRecord>();
-    const hydratedRows = await hydrateOrderRows((rows || []) as ProductionOrderRecord[]);
+    const [hydratedRows, refreshedGroup] = await Promise.all([
+      hydrateOrderRows((rows || []) as ProductionOrderRecord[]),
+      refreshGroupId
+        ? supabase.from('production_group_orders').select('status').eq('id', refreshGroupId).single()
+        : null,
+    ]);
+    if (request !== selectedRequest.current) return;
+    if (refreshedGroup?.data?.status) setGroupStatus(refreshedGroup.data.status);
     hydratedRows.forEach((row: any) => rowMap.set(String(row.id), row as ProductionOrderRecord));
     const orderedRows = ids.map((orderId) => rowMap.get(orderId)).filter((row): row is ProductionOrderRecord => !!row);
     setSelectedOrders(orderedRows);
@@ -646,31 +655,29 @@ const ProductionGroupOrderWizard: React.FC = () => {
   }, [hydrateOrderRows]);
 
   const loadStartStageContext = useCallback(async () => {
+    const request = ++stageRequest.current;
     const ids = selectedOrderIds.map((item) => String(item)).filter(Boolean);
     if (!ids.length) {
+      setStartFormsLoading(false);
       setStartStageTaskOptions([]);
       setStartStageForms([]);
       return;
     }
     setStartFormsLoading(true);
     try {
-      const [taskResult, lineResult, shelfResult] = await Promise.all([
+      const [taskResult, shelfResult] = await Promise.all([
         supabase
           .from('tasks')
           .select('id, related_production_order, production_line_id, sort_order, name, assignee_id, assignee_role_id, assignee_type, production_shelf_id, recurrence_info, assignee:profiles!tasks_assignee_id_fkey(full_name), assigned_role:org_roles(title)')
           .in('related_production_order', ids)
           .order('sort_order', { ascending: true }),
         supabase
-          .from('production_lines')
-          .select('id, line_no, production_order_id')
-          .in('production_order_id', ids),
-        supabase
           .from('shelves')
           .select('id, shelf_number, name, warehouses(name)')
           .limit(500),
       ]);
+      if (request !== stageRequest.current) return;
       if (taskResult.error) throw taskResult.error;
-      if (lineResult.error) throw lineResult.error;
       if (shelfResult.error) throw shelfResult.error;
 
       const allTasks = Array.isArray(taskResult.data) ? taskResult.data : [];
@@ -685,7 +692,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
           const taskId = String(task?.id || '');
           if (!taskId) return null;
           const orderId = String(task?.related_production_order || '');
-          const order = selectedOrderMap.get(orderId);
+          const order = orderLabels.current.get(orderId);
           const lineId = task?.production_line_id ? String(task.production_line_id) : null;
           const orderName = String(order?.name || '-');
           const orderCode = String(order?.system_code || '');
@@ -718,7 +725,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
         const ownerTaskId = String(task?.id || '');
         if (!ownerTaskId) return;
         const orderId = String(task?.related_production_order || '');
-        const order = selectedOrderMap.get(orderId);
+        const order = orderLabels.current.get(orderId);
         const stageName = String(task?.name || 'مرحله');
         const orderTitle = `${String(order?.name || '-')}${order?.system_code ? ` (${String(order.system_code)})` : ''}`;
         const handover = getTaskHandover(task);
@@ -770,11 +777,11 @@ const ProductionGroupOrderWizard: React.FC = () => {
       });
       setStartStageForms(forms);
     } catch (err: any) {
-      msg.error(err?.message || 'خطا در دریافت فرم های تحویل شروع تولید');
+      if (request === stageRequest.current) msg.error(err?.message || 'خطا در دریافت فرم های تحویل شروع تولید');
     } finally {
-      setStartFormsLoading(false);
+      if (request === stageRequest.current) setStartFormsLoading(false);
     }
-  }, [msg, selectedOrderIds, selectedOrderMap]);
+  }, [msg, selectedOrderIds]);
 
   const toStageHandoverGroups = useCallback((
     rawGroups: any[],
@@ -873,6 +880,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
   }, []);
 
   const closeStartFormEditor = useCallback(() => {
+    editorRequest.current++;
     setStartFormEditorOpen(false);
     setStartFormEditorTaskId(null);
     setStartFormEditorFormId(null);
@@ -886,6 +894,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
     const ownerTaskId = String(record?.ownerTaskId || '').trim();
     const formId = String(record?.id || '').trim();
     if (!ownerTaskId || !formId) return;
+    const request = ++editorRequest.current;
     setStartFormEditorLoading(true);
     try {
       const { data: task, error: taskError } = await supabase
@@ -893,6 +902,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
         .select('id, name, related_production_order, assignee_id, assignee_role_id, assignee_type, production_shelf_id, recurrence_info')
         .eq('id', ownerTaskId)
         .maybeSingle();
+      if (request !== editorRequest.current) return;
       if (taskError) throw taskError;
 
       const recurrence = parseRecurrenceInfo(task?.recurrence_info);
@@ -952,6 +962,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
       const receiverId = activeForm?.receiverConfirmation?.userId || activeForm?.receiver?.id || task?.assignee_id;
       const profileIds = Array.from(new Set([giverId, receiverId].filter(Boolean).map(String)));
       const { data: people } = profileIds.length ? await supabase.from('profiles').select('id,full_name').in('id', profileIds) : { data: [] };
+      if (request !== editorRequest.current) return;
       const personName = (personId: any) => people?.find((person) => String(person.id) === String(personId))?.full_name;
 
       setStartFormEditorTaskId(ownerTaskId);
@@ -977,9 +988,9 @@ const ProductionGroupOrderWizard: React.FC = () => {
       );
       setStartFormEditorOpen(true);
     } catch (error: any) {
-      msg.error(error?.message || 'خطا در بارگذاری فرم تحویل');
+      if (request === editorRequest.current) msg.error(error?.message || 'خطا در بارگذاری فرم تحویل');
     } finally {
-      setStartFormEditorLoading(false);
+      if (request === editorRequest.current) setStartFormEditorLoading(false);
     }
   }, [msg, toStageHandoverGroups, categoryLabelMap, productMetaMap]);
 
@@ -1014,12 +1025,14 @@ const ProductionGroupOrderWizard: React.FC = () => {
     let mounted = true;
     const init = async () => {
       setLoading(true);
+      setInitialized(false);
+      setAvailableOrders([]);
+      setSelectedOrders([]);
       try {
-        await loadGridOptions();
         if (routeGroupId) {
           const { data: group, error } = await supabase
             .from('production_group_orders')
-            .select('*')
+            .select('id,name,status,production_order_ids')
             .eq('id', routeGroupId)
             .single();
           if (error) throw error;
@@ -1035,8 +1048,8 @@ const ProductionGroupOrderWizard: React.FC = () => {
           setGroupName(String(groupRow.name || ''));
           setGroupStatus(String(groupRow.status || 'pending'));
           setSelectedOrderIds(ids);
-          await Promise.all([loadSelectableOrders(ids), loadSelectedOrders(ids, true)]);
-          setCurrentStep(groupRow.status === 'in_progress' || groupRow.status === 'completed' ? 4 : 0);
+          setCurrentStep(requestedStep ?? (groupRow.status === 'in_progress' || groupRow.status === 'completed' ? 4 : 0));
+          await loadSelectedOrders(ids, true);
         } else {
           const preselected = (locationState?.selectedOrderIds || []).map((item) => String(item)).filter(Boolean);
           if (!mounted) return;
@@ -1044,11 +1057,8 @@ const ProductionGroupOrderWizard: React.FC = () => {
           setGroupName('');
           setGroupStatus('pending');
           setSelectedOrderIds(preselected);
-          await loadSelectableOrders(preselected);
-          if (preselected.length > 0) {
-            await loadSelectedOrders(preselected, true);
-          }
           setCurrentStep(0);
+          await loadSelectedOrders(preselected, true);
         }
       } catch (err: any) {
         if (mounted) msg.error(err?.message || 'خطا در بارگذاری اطلاعات سفارش گروهی');
@@ -1062,13 +1072,22 @@ const ProductionGroupOrderWizard: React.FC = () => {
     void init();
     return () => {
       mounted = false;
+      selectedRequest.current++;
+      setupRequest.current++;
+      stageRequest.current++;
     };
-  }, [routeGroupId, locationState?.selectedOrderIds, loadGridOptions, loadSelectableOrders, loadSelectedOrders, msg]);
+  }, [routeGroupId, locationState?.selectedOrderIds, loadSelectedOrders, msg]);
 
   useEffect(() => {
-    if (!initialized) return;
-    void loadSelectedOrders(selectedOrderIds, false);
-  }, [initialized, selectedOrderIds, loadSelectedOrders]);
+    if (!initialized || currentStep !== 0) return;
+    void loadSelectableOrders().catch(err => msg.error(err?.message || 'خطا در دریافت فهرست سفارش‌ها'));
+    return () => { setupRequest.current++; };
+  }, [initialized, currentStep, loadSelectableOrders, msg]);
+
+  const changeSelection = useCallback((ids: string[]) => {
+    setSelectedOrderIds(ids);
+    void loadSelectedOrders(ids, false).catch(err => msg.error(err?.message || 'خطا در دریافت سفارش‌های انتخاب‌شده'));
+  }, [loadSelectedOrders, msg]);
 
   useEffect(() => {
     if (!groupId) return;
@@ -1116,19 +1135,24 @@ const ProductionGroupOrderWizard: React.FC = () => {
 
   const refreshAll = useCallback(async () => {
     const ids = [...selectedOrderIds];
-    await Promise.all([loadSelectableOrders(ids), loadSelectedOrders(ids, true)]);
-  }, [loadSelectableOrders, loadSelectedOrders, selectedOrderIds]);
+    await Promise.all([
+      currentStep === 0 && loadSelectableOrders(),
+      currentStep === 3 && loadStartStageContext(),
+      loadSelectedOrders(ids, true),
+    ]);
+  }, [currentStep, loadSelectableOrders, loadSelectedOrders, loadStartStageContext, selectedOrderIds]);
 
   useEffect(() => {
     if (!initialized) return;
-    // Receipt completion also changes the order status. Refresh its parent card
-    // without resetting unsaved material/quantity edits in the wizard.
+    // Both the board and draft save already dispatch the same event. Handle it once.
     const refreshReceiptStatus = () => {
-      void loadSelectedOrders(selectedOrderIds, false).catch(() => msg.error('تازه‌سازی وضعیت سفارش انجام نشد؛ دوباره تلاش کنید.'));
+      void loadSelectedOrders(selectedOrderIds, false, currentStep === 3 ? groupId : null)
+        .catch(() => msg.error('تازه‌سازی وضعیت سفارش انجام نشد؛ دوباره تلاش کنید.'));
+      if (currentStep === 3) void loadStartStageContext();
     };
-    window.addEventListener('production-receipts-changed', refreshReceiptStatus);
-    return () => window.removeEventListener('production-receipts-changed', refreshReceiptStatus);
-  }, [initialized, loadSelectedOrders, selectedOrderIds, msg]);
+    window.addEventListener(receiptChangedEvent, refreshReceiptStatus);
+    return () => window.removeEventListener(receiptChangedEvent, refreshReceiptStatus);
+  }, [initialized, currentStep, groupId, loadSelectedOrders, loadStartStageContext, selectedOrderIds, msg]);
 
   const syncOrdersWithGroup = useCallback(async (targetGroupId: string, orderIds: string[]) => {
     const normalizedIds = Array.from(new Set(orderIds.map((item) => String(item)).filter(Boolean)));
@@ -1702,35 +1726,42 @@ const ProductionGroupOrderWizard: React.FC = () => {
     });
   }, [msg, startMaterials, startStageOptionMap]);
 
-  const loadSourceShelvesByProduct = useCallback(async (productIds: string[]) => {
+  const loadSourceShelvesByProduct = useCallback(async (productIds: string[], request: number) => {
     const ids = Array.from(new Set(productIds.map((item) => String(item)).filter(Boolean)));
+    const nextOptions: Record<string, { label: string; value: string; stock?: number }[]> = {};
+    const productInfo = new Map<string, { name: string; code: string; widthMm: number | null }>();
     if (!ids.length) {
       setSourceBundleOptionsByProduct({});
-      return {} as Record<string, { label: string; value: string; stock?: number }[]>;
+      return { sourceShelves: nextOptions, productInfo };
     }
-    const allowNegativeInventory = await getAllowNegativeInventory(supabase as any);
+    // Reuse the unit/width query for labels when step 2 was skipped on mobile.
+    const [allowNegativeInventory, transitShelf, products] = await Promise.all([
+      getAllowNegativeInventory(supabase as any),
+      productionTransitShelf(),
+      supabase.from('products')
+        .select('id, name, system_code, main_unit, category, leather_width, lining_width, accessory_width')
+        .in('id', ids),
+    ]);
+    if (products.error) throw products.error;
     const productUnits = new Map<string, string>();
-    const { data: productRows } = await supabase
-      .from('products')
-      .select('id, main_unit, category, leather_width, lining_width, accessory_width')
-      .in('id', ids);
-    (productRows || []).forEach((row: any) => {
+    (products.data || []).forEach((row: any) => {
       const id = String(row?.id || '');
       if (!id) return;
       const mainUnit = String(row?.main_unit || '').trim();
       if (mainUnit) productUnits.set(id, mainUnit);
-      productWidthMmByProductRef.current[id] = resolveUnitConversionWidthMm({ record: row });
+      productInfo.set(id, { name: row.name, code: row.system_code, widthMm: resolveUnitConversionWidthMm({ record: row }) });
     });
 
     let inventoryQuery = supabase
       .from('product_inventory')
       .select('product_id, shelf_id, stock, bundle_id, product_bundles:bundle_id(bundle_number)')
-      .neq('shelf_id', await productionTransitShelf())
+      .neq('shelf_id', transitShelf)
       .in('product_id', ids);
     if (!allowNegativeInventory) {
       inventoryQuery = inventoryQuery.gt('stock', 0);
     }
-    const { data: inventoryRows } = await inventoryQuery;
+    const { data: inventoryRows, error: inventoryError } = await inventoryQuery;
+    if (inventoryError) throw inventoryError;
 
     const validRows = (inventoryRows || []).filter((row: any) => row?.product_id && row?.shelf_id);
     const shelfIds = allowNegativeInventory
@@ -1745,7 +1776,8 @@ const ProductionGroupOrderWizard: React.FC = () => {
       if (!allowNegativeInventory) {
         shelvesQuery = shelvesQuery.in('id', shelfIds);
       }
-      const { data: shelves } = await shelvesQuery;
+      const { data: shelves, error: shelvesError } = await shelvesQuery;
+      if (shelvesError) throw shelvesError;
       shelfMap = new Map((shelves || []).map((shelf: any) => {
         const warehouseName = String(shelf?.warehouses?.name || '');
         const isProductionWarehouse = warehouseName.includes('تولید') || /production/i.test(warehouseName);
@@ -1754,7 +1786,6 @@ const ProductionGroupOrderWizard: React.FC = () => {
       }));
     }
 
-    const nextOptions: Record<string, { label: string; value: string; stock?: number }[]> = {};
     const bundleRowsByProduct = new Map<string, Map<string, Array<{ shelfId: string; shelfLabel: string; stock: number; isProductionWarehouse: boolean }>>>();
     validRows.forEach((row: any) => {
       const productId = String(row.product_id);
@@ -1830,8 +1861,8 @@ const ProductionGroupOrderWizard: React.FC = () => {
         };
       });
     });
-    setSourceBundleOptionsByProduct(nextBundleOptions);
-    return nextOptions;
+    if (request === editorRequest.current) setSourceBundleOptionsByProduct(nextBundleOptions);
+    return { sourceShelves: nextOptions, productInfo };
   }, []);
 
   const resolveDefaultSourceShelfForGroup = useCallback((
@@ -1928,10 +1959,9 @@ const ProductionGroupOrderWizard: React.FC = () => {
     return map;
   }, [startStageForms]);
 
-  const prepareStartMaterials = useCallback(async (options?: { silent?: boolean }) => {
-    const silent = options?.silent ?? false;
+  const prepareStartMaterials = useCallback(async (request: number) => {
     if (!selectedOrderRows.length) {
-      if (!silent) msg.error('ابتدا حداقل یک سفارش تولید را انتخاب کنید.');
+      msg.error('ابتدا حداقل یک سفارش تولید را انتخاب کنید.');
       setStartMaterials([]);
       return;
     }
@@ -1940,6 +1970,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
       supabase.from('production_orders').select('id,quantity,grid_materials').in('id', orderIds),
       supabase.from('production_lines').select('production_order_id,quantity').in('production_order_id', orderIds),
     ]);
+    if (request !== editorRequest.current) return;
     if (currentOrders.error) throw currentOrders.error;
     if (currentLines.error) throw currentLines.error;
     const currentRows: Record<string, any[]> = {};
@@ -1957,7 +1988,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
       productMetaMap,
     });
     if (!groups.length) {
-      if (!silent) msg.warning('مواد اولیه‌ای برای شروع تولید گروهی یافت نشد.');
+      msg.warning('مواد اولیه‌ای برای شروع تولید گروهی یافت نشد.');
       setStartMaterials([]);
       return;
     }
@@ -1969,7 +2000,8 @@ const ProductionGroupOrderWizard: React.FC = () => {
           .filter((value): value is string => !!value)
       )
     );
-    const sourceShelves = await loadSourceShelvesByProduct(productIds);
+    const { sourceShelves, productInfo } = await loadSourceShelvesByProduct(productIds, request);
+    if (request !== editorRequest.current) return;
     const previousRowsByGroup = buildPreviousRowsByGroup();
     const normalizedGroups = groups.map((group, index) => {
       const groupKey = `${String(group?.categoryLabel || '').trim()}::${String(group?.selectedProductId || '').trim()}`;
@@ -1977,14 +2009,16 @@ const ProductionGroupOrderWizard: React.FC = () => {
       const targetTaskId = resolveDefaultTargetTaskForGroup(group);
       const stageOption = targetTaskId ? startStageOptionMap.get(String(targetTaskId)) : null;
       const sourceShelfId = resolveDefaultSourceShelfForGroup(group, sourceShelves || {});
-      const productWidthMm = group.selectedProductId ? (productWidthMmByProductRef.current[group.selectedProductId] ?? null) : null;
+      const product = productInfo.get(group.selectedProductId || '');
       return {
         ...group,
+        selectedProductName: group.selectedProductName === '-' ? (product?.name || '-') : group.selectedProductName,
+        selectedProductCode: group.selectedProductCode || product?.code || '',
         rowIndex: index,
         collapsed: true,
         isConfirmed: false,
         deliveryType: inferGroupDefaultDeliveryType(group.pieces, group.deliveryType),
-        productWidthMm,
+        productWidthMm: product?.widthMm ?? null,
         sourceShelfId: sourceShelfId || null,
         productionShelfId: stageOption?.shelfId || null,
         targetStageTaskId: targetTaskId || null,
@@ -2037,14 +2071,14 @@ const ProductionGroupOrderWizard: React.FC = () => {
   ]);
 
   useEffect(() => {
-    if (currentStep !== 1) return;
-    setMaterialsStepLoading(true);
-    const timeout = setTimeout(() => setMaterialsStepLoading(false), 220);
-    return () => clearTimeout(timeout);
-  }, [currentStep, selectedOrderRows.length]);
+    if (!initialized || currentStep !== 1 || !materialsStepLoading) return;
+    void loadGridOptions()
+      .catch(err => msg.error(err?.message || 'خطا در دریافت گزینه‌های مواد اولیه'))
+      .finally(() => setMaterialsStepLoading(false));
+  }, [initialized, currentStep, materialsStepLoading, loadGridOptions, msg]);
 
   useEffect(() => {
-    if (currentStep !== 3) return;
+    if (!initialized || currentStep !== 3) return;
     let cancelled = false;
     const run = async () => {
       setStartStepPreparing(true);
@@ -2055,19 +2089,26 @@ const ProductionGroupOrderWizard: React.FC = () => {
     void run();
     return () => {
       cancelled = true;
+      stageRequest.current++;
+      editorRequest.current++;
+      setStartFormEditorOpen(false);
+      setStartFormMode('list');
       setStartStepPreparing(false);
     };
-  }, [currentStep, loadStartStageContext]);
+  }, [initialized, currentStep, loadStartStageContext]);
 
   const openCreateStartForm = useCallback(async () => {
+    const request = ++editorRequest.current;
     setStartStepPreparing(true);
     try {
-      await prepareStartMaterials({ silent: false });
-      setStartFormMode('create');
+      await prepareStartMaterials(request);
+      if (request === editorRequest.current) setStartFormMode('create');
+    } catch (error: any) {
+      if (request === editorRequest.current) msg.error(error?.message || 'بارگذاری مواد اولیهٔ فرم تحویل انجام نشد.');
     } finally {
-      setStartStepPreparing(false);
+      if (request === editorRequest.current) setStartStepPreparing(false);
     }
-  }, [prepareStartMaterials]);
+  }, [prepareStartMaterials, msg]);
 
   const backToStartFormsList = useCallback(async () => {
     setStartStepPreparing(true);
@@ -2507,12 +2548,6 @@ const ProductionGroupOrderWizard: React.FC = () => {
 
       await saveReceiptDrafts({ kind: 'deliver', requestKey: startDeliveryBatchId, groupId, orders: orderChanges, tasks: taskChanges,
         transfers: transferPayload, moves: moveResults });
-      void loadDestinationBundleOptions(supabase as any)
-        .then(setDestinationBundleOptions)
-        .catch((error) => console.warn('Could not refresh destination bundles', error));
-      setCurrentStep(3);
-      await loadSelectedOrders(selectedOrderIds, true);
-      await loadStartStageContext();
       setStartFormMode('list');
       if (startDeliveryDraftKey) clearDurableDraft(startDeliveryDraftKey);
       msg.success('پیش‌نویس ذخیره شد؛ در بخش «ارسال و دریافت مواد» ارسال را تأیید کنید. موجودی هنوز تغییر نکرده است.');
@@ -2526,8 +2561,6 @@ const ProductionGroupOrderWizard: React.FC = () => {
     currentUserId,
     groupId,
     groupStatus,
-    loadStartStageContext,
-    loadSelectedOrders,
     msg,
     orderQuantityMap,
     orderRowsMap,
@@ -2594,9 +2627,15 @@ const ProductionGroupOrderWizard: React.FC = () => {
     []
   );
 
+  const setupOrders = useMemo(() => {
+    const rows = new Map(availableOrders.map(row => [row.id, row]));
+    selectedOrderRows.forEach(row => rows.set(row.id, row));
+    return Array.from(rows.values());
+  }, [availableOrders, selectedOrderRows]);
+
   const bomFilterOptions = useMemo(() => {
     const map = new Map<string, { label: string; value: string }>();
-    availableOrders.forEach((order) => {
+    setupOrders.forEach((order) => {
       const bomId = String(order?.bom_id || '').trim();
       if (!bomId) return;
       if (map.has(bomId)) return;
@@ -2606,12 +2645,12 @@ const ProductionGroupOrderWizard: React.FC = () => {
       map.set(bomId, { value: bomId, label });
     });
     return Array.from(map.values());
-  }, [availableOrders]);
+  }, [setupOrders]);
 
   const filteredAvailableOrders = useMemo(() => {
-    if (!setupBomFilter) return availableOrders;
-    return availableOrders.filter((row) => String(row?.bom_id || '') === setupBomFilter);
-  }, [availableOrders, setupBomFilter]);
+    if (!setupBomFilter) return setupOrders;
+    return setupOrders.filter((row) => String(row?.bom_id || '') === setupBomFilter);
+  }, [setupOrders, setupBomFilter]);
 
   const renderSetupStep = () => (
     <div className="h-full min-h-0 flex flex-col gap-4">
@@ -2622,9 +2661,9 @@ const ProductionGroupOrderWizard: React.FC = () => {
       {newOrderOpen && <SmartForm module={MODULES.production_orders} visible onCancel={() => setNewOrderOpen(false)}
         title="سفارش جدید از شناسنامه" onCreated={(record) => {
           const ids = [...new Set([...selectedOrderIds, String(record.id)])];
-          setSelectedOrderIds(ids);
+          changeSelection(ids);
           if (!groupName.trim()) setGroupName(String(record.name || 'سفارش تولید'));
-          void loadSelectableOrders(ids);
+          void loadSelectableOrders();
         }} />}
       <Card className="rounded-2xl">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -2674,6 +2713,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
         </div>
         <ResizableTable<ProductionOrderRecord>
           rowKey="id"
+          loading={setupLoading}
           dataSource={filteredAvailableOrders}
           columns={columns}
           size="small"
@@ -2682,7 +2722,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
           scroll={{ x: true, y: 360 }}
           rowSelection={{
             selectedRowKeys: selectedOrderIds,
-            onChange: (keys: React.Key[]) => setSelectedOrderIds(keys.map((key) => String(key))),
+            onChange: (keys: React.Key[]) => changeSelection(keys.map((key) => String(key))),
             getCheckboxProps: (record: ProductionOrderRecord) => ({
               disabled: String(record.status || '') !== 'pending' && !selectedOrderIds.includes(String(record.id)),
             }),
@@ -3005,11 +3045,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
 
   const renderStartStep = () => (
     <Card className="rounded-2xl">
-      <ProductionReceiptBoard orderIds={selectedOrderIds} onChanged={() => {
-        void loadStartStageContext(); void loadSelectedOrders(selectedOrderIds, true);
-        if (groupId) void supabase.from('production_group_orders').select('status').eq('id', groupId).single()
-          .then(({ data: refreshed }) => { if (refreshed?.status) setGroupStatus(refreshed.status); });
-      }} />
+      <ProductionReceiptBoard orderIds={selectedOrderIds} />
       <div className="space-y-4">
         <div className="rounded-xl border border-gray-200 bg-gray-50 p-3 text-xs text-gray-600">
           تعداد سفارش انتخاب شده: <span className="font-semibold">{toPersianNumber(selectedOrderRows.length)}</span>
@@ -3095,7 +3131,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
               <Button icon={<RightOutlined />} onClick={() => void backToStartFormsList()}>
                 بازگشت به لیست فرم‌ها
               </Button>
-              <Button icon={<ReloadOutlined />} onClick={() => void prepareStartMaterials({ silent: false })}>
+              <Button icon={<ReloadOutlined />} onClick={() => void openCreateStartForm()}>
                 بروزرسانی فرم تحویل
               </Button>
               <Button
@@ -3111,7 +3147,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
             </div>
           </div>
         ) : null}
-        <TaskHandoverModal
+        {startFormEditorOpen && <TaskHandoverModal
           open={startFormEditorOpen}
           legacy
           loading={startFormEditorLoading}
@@ -3159,7 +3195,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
           onTargetShelfScan={(shelfId) => setStartFormEditorTargetShelfId(shelfId)}
           onConfirmGiver={() => { void confirmStartFormSide('giver'); }}
           onConfirmReceiver={() => { void confirmStartFormSide('receiver'); }}
-        />
+        />}
       </div>
     </Card>
   );

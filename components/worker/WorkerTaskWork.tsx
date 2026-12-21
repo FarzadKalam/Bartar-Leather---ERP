@@ -11,6 +11,16 @@ import WorkerMaterialCases from './WorkerMaterialCases';
 
 const CompleteProductionVariant = lazy(() => import('../production/CompleteProductionVariant'));
 
+function TaskMaterialCases({taskId,online}:{taskId:string;online:boolean}) {
+ const [opened,setOpened]=useState(false);
+ // The workspace fetch includes all stations. Keep it mounted after the first
+ // expansion so that collapsing this task's panel preserves unsaved entries.
+ return <details onToggle={event=>{if(event.currentTarget.open)setOpened(true);}}>
+  <summary>برگشت به انبار، ضایعات و تسویه مصرف</summary>
+  {opened&&<WorkerMaterialCases taskId={taskId} online={online}/>}
+ </details>;
+}
+
 export default function WorkerTaskWork({ taskId, gateway, online, onBack, onReceipts }: {
  taskId:string; gateway:WorkerGateway; online:boolean; onBack:()=>void; onReceipts:()=>void;
 }) {
@@ -63,7 +73,7 @@ export default function WorkerTaskWork({ taskId, gateway, online, onBack, onRece
    {context.onHold&&<Alert type="warning" message="تولید متوقف است؛ فعلاً تحویل تازه ثبت نمی‌شود."/>}
    {context.orderComplete&&<Alert type="success" message="این سفارش بسته شده است؛ خروجی تازه ثبت نمی‌شود."/>}
    {gateway.loadSupply&&gateway.allocateSupply&&<StageMaterialSupply taskId={taskId} load={gateway.loadSupply} allocate={gateway.allocateSupply} online={online} canAllocate={context.canSubmit} disabled={busy||loading||!!context.onHold||!!context.orderComplete} onChanged={()=>void load()}/>}
-   <details><summary>برگشت به انبار، ضایعات و تسویه مصرف</summary><WorkerMaterialCases taskId={taskId} online={online}/></details>
+   <TaskMaterialCases key={taskId} taskId={taskId} online={online}/>
    {!context.canSubmit&&!context.onHold&&!context.orderComplete&&<Alert type="warning" message="مجوز ثبت این کار فعال نیست. از مسئول تولید پیگیری کنید."/>}
    {!!plan.rows.length&&<>
     <p>تعداد آمادهٔ تحویل را وارد کنید. مرحله و نفر بعد از مسیر همین سفارش مشخص شده‌اند.</p>

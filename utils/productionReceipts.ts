@@ -7,6 +7,18 @@ import { operationError as receiptError } from './operationError';
 export { receiptError };
 
 export const receiptChangedEvent = 'production-receipts-changed';
+// Incoming and outgoing boards read the same documents, then filter locally.
+// Share only concurrent reads within one signed-in session, never settled data.
+const pendingReceipts = new Map<string, Promise<ProductionReceipt[]>>();
+let readerId: string | undefined;
+if (typeof window !== 'undefined') {
+  supabase.auth?.onAuthStateChange?.((_event, session) => {
+    pendingReceipts.clear();
+    readerId = session?.user.id;
+  });
+  // Invalidate before any board handles the post-commit refresh event.
+  window.addEventListener(receiptChangedEvent, () => pendingReceipts.clear(), true);
+}
 let transitShelfPromise: Promise<string> | undefined;
 export function productionTransitShelf(): Promise<string> {
   return transitShelfPromise ||= (async () => {
@@ -15,15 +27,35 @@ export function productionTransitShelf(): Promise<string> {
     return data.shelf_id as string;
   })();
 }
-export async function listReceipts(orderIds: string[]): Promise<ProductionReceipt[]> {
-  if (!orderIds.length) return [];
+async function fetchReceipts(orderIds: string[]): Promise<ProductionReceipt[]> {
   const { data, error } = await supabase.rpc('list_production_receipts', { order_ids: orderIds });
   if (error) throw receiptError(error, 'خواندن رسیدها');
   return data || [];
 }
+export function listReceipts(orderIds: string[]): Promise<ProductionReceipt[]> {
+  if (!orderIds.length) return Promise.resolve([]);
+  if (!readerId) return fetchReceipts(orderIds);
+  const caller = readerId;
+  const key = JSON.stringify([caller, [...new Set(orderIds)].sort()]);
+  const pending = pendingReceipts.get(key);
+  if (pending) return pending;
+  const request = fetchReceipts(orderIds).then(rows => {
+    if (caller !== readerId) throw new Error('حساب کاربری تغییر کرده است. رسیدها را دوباره بارگذاری کنید.');
+    return rows;
+  }).finally(() => {
+    if (pendingReceipts.get(key) === request) pendingReceipts.delete(key);
+  });
+  pendingReceipts.set(key, request);
+  return request;
+}
 export async function receiptAction(id: string, revision: number, action: string, quantities: Record<string, number>, reason: string, requestKey: string) {
-  const { error } = await supabase.rpc('production_receipt_action', { command: { id, revision, action, quantities, reason, request_key: requestKey } });
-  if (error) throw receiptError(error);
+  try {
+    const { error } = await supabase.rpc('production_receipt_action', { command: { id, revision, action, quantities, reason, request_key: requestKey } });
+    if (error) throw receiptError(error);
+  } finally {
+    // A network failure may hide a committed action. Its recovery read must be fresh.
+    pendingReceipts.clear();
+  }
   window.dispatchEvent(new Event(receiptChangedEvent));
 }
 /** Adapt existing delivery editors to one transaction per batch, without moving stock on Save. */
