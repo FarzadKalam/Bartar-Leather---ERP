@@ -3,15 +3,16 @@ import {Alert,Button,Input,InputNumber,Select} from 'antd';
 import {supabase} from '../../supabaseClient';
 import QrScanPopover from '../QrScanPopover';
 import {resolveQrProduct} from '../../utils/qrProduct';
+import {operationError} from '../../utils/operationError';
 import {formatGroupedNumberInput,parseGroupedNumberInput} from '../../utils/groupedNumberInput';
 type Line={key:string;product_id:string;product_name:string;main_unit:string;quantity:number;unit_price:number;source_shelf_id?:string;bundle_id?:string|null;lots:any[]};
 export default function WorkerCommerce(){
  const [module,setModule]=useState('invoices'),[allowed,setAllowed]=useState<string[]>([]),[parties,setParties]=useState<any[]>([]),[party,setParty]=useState<string>(),[shelves,setShelves]=useState<any[]>([]),[lines,setLines]=useState<Line[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false),[result,setResult]=useState<any>();
  const flight=useRef(false),pending=useRef<any>();
  const [customerName,setCustomerName]=useState(''),[customerPhone,setCustomerPhone]=useState('');
- useEffect(()=>{let active=true;void supabase.rpc('mobile_commerce_permissions').then(r=>{if(!active)return;if(r.error){setError('بررسی دسترسی خرید و فروش انجام نشد.');return;}const ms=Array.isArray(r.data)?r.data:[];setAllowed(ms);if(ms.length)setModule(ms[0]);});return()=>{active=false;};},[]); useEffect(()=>{let active=true;setParty(undefined);setLines([]);setResult(undefined);if(!allowed.includes(module))return;void (async()=>{
+ useEffect(()=>{let active=true;void supabase.rpc('mobile_commerce_permissions').then(r=>{if(!active)return;if(r.error){setError(operationError(r.error,'بررسی دسترسی خرید و فروش').message);return;}const ms=Array.isArray(r.data)?r.data:[];setAllowed(ms);if(ms.length)setModule(ms[0]);});return()=>{active=false;};},[]); useEffect(()=>{let active=true;setParty(undefined);setLines([]);setResult(undefined);if(!allowed.includes(module))return;void (async()=>{
   const [p,s]=await Promise.all([supabase.from(module==='invoices'?'customers':'suppliers').select('*').limit(500),supabase.from('shelves').select('id,name,shelf_number').limit(500)]);
-  if(!active)return;if(p.error||s.error){setError('دریافت طرف حساب یا قفسه‌ها انجام نشد.');return;}setParties(p.data||[]);setShelves(s.data||[]);
+  if(!active)return;if(p.error||s.error){setError(operationError(p.error||s.error,p.error?'خواندن فهرست طرف حساب':'خواندن فهرست قفسه‌ها').message);return;}setParties(p.data||[]);setShelves(s.data||[]);
  })();return()=>{active=false;};},[module,allowed]);
  const edit=(key:string,patch:Partial<Line>)=>setLines(old=>old.map(l=>l.key===key?{...l,...patch}:l));
  async function scan(code:{raw:string;recordId?:string;moduleId?:string}){
@@ -19,11 +20,11 @@ export default function WorkerCommerce(){
   let product:any,bundle:string|undefined;
   if(code.moduleId==='product_bundles'){
    bundle=code.recordId;const r=await supabase.from('product_inventory').select('product_id').eq('bundle_id',bundle).gt('stock',0);
-   if(r.error)throw r.error;const ids=[...new Set((r.data||[]).map(x=>x.product_id))];if(ids.length!==1)throw new Error('این بسته خالی است یا چند کالا دارد؛ ابتدا QR کالا را انتخاب کنید.');
+   if(r.error)throw operationError(r.error,'خواندن محتویات بسته');const ids=[...new Set((r.data||[]).map(x=>x.product_id))];if(ids.length!==1)throw new Error(ids.length?'این بسته چند کالا دارد. ابتدا QR کالا را انتخاب کنید.':'این بسته موجودی مثبت ندارد. ابتدا QR کالا را انتخاب کنید.');
    product=await resolveQrProduct({raw:'',moduleId:'products',recordId:ids[0]});
   }else product=await resolveQrProduct(code);
   if(product.catalog_role==='parent')throw new Error('متغیر محصول را اسکن کنید.');
-  const r=await supabase.from('product_inventory').select('id,shelf_id,bundle_id,stock').eq('product_id',product.id).gt('stock',0);if(r.error)throw r.error;
+  const r=await supabase.from('product_inventory').select('id,shelf_id,bundle_id,stock').eq('product_id',product.id).gt('stock',0);if(r.error)throw operationError(r.error,'خواندن موجودی کالا');
   const lots=(r.data||[]).filter(l=>!bundle||l.bundle_id===bundle);const selected=lots.length===1?lots[0]:undefined;
   setLines(old=>[...old,{key:crypto.randomUUID(),product_id:product.id,product_name:product.name,main_unit:product.main_unit,quantity:1,unit_price:Number(module==='invoices'?product.sell_price:product.buy_price)||0,source_shelf_id:selected?.shelf_id,bundle_id:selected?.bundle_id,lots}]);setError('');
  }
@@ -32,7 +33,7 @@ export default function WorkerCommerce(){
   if(pending.current&&pending.current.signature!==signature){setError('نتیجه درخواست قبلی نامشخص است؛ ابتدا همان درخواست را دوباره ارسال کنید.');setBusy(false);flight.current=false;return;}
   pending.current ||= {signature,command:{...body,request_key:crypto.randomUUID()}};
   try{const r=await supabase.rpc('submit_mobile_invoice',{command:pending.current.command});if(r.error)throw r.error;setResult(r.data);setLines([]);pending.current=undefined;}
-  catch(e:any){setError(e.message||'ثبت انجام نشد؛ دوباره تلاش کنید.');if(e.code&&e.code!=='PGRST000')pending.current=undefined;}
+  catch(e){const failure=operationError(e,'ثبت فاکتور');setError(failure.message);if(failure.code&&failure.code!=='PGRST000')pending.current=undefined;}
   finally{flight.current=false;setBusy(false);}
  }
  return <section className="worker-card" aria-label="خرید و فروش همراه"><h2>خرید و فروش</h2>

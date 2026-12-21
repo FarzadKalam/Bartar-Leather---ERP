@@ -65,6 +65,13 @@ SELECT to_regprocedure('public.invoice_inventory_atomic()') IS NOT NULL
    AND to_regprocedure('public.stage_material_remaining(uuid,uuid)') IS NOT NULL
    AND to_regprocedure('public.stage_supply_origin(uuid,uuid)') IS NOT NULL
    AND to_regprocedure('public.allocate_stage_surplus(jsonb)') IS NOT NULL
+   AND obj_description('public.guard_stage_supply_send()'::regprocedure,'pg_proc')='ERP 2.23.0 stage surplus'
+   AND to_regprocedure('public.production_receipt_actor(uuid,uuid)') IS NOT NULL
+   AND to_regprocedure('public.save_stage_route_receipt(jsonb)') IS NOT NULL
+   AND to_regprocedure('public.save_cutting_receipt(jsonb)') IS NOT NULL
+   AND to_regprocedure('public.production_receipt_action(jsonb)') IS NOT NULL
+   AND to_regprocedure('public.my_worker_task(uuid)') IS NOT NULL
+   AND to_regprocedure('public.submit_worker_output(jsonb)') IS NOT NULL
    AND to_regprocedure('public.complete_production_variant(jsonb)') IS NOT NULL
    AND to_regclass('public.worker_material_cases') IS NOT NULL
    AND to_regclass('public.production_cutting_conversions') IS NOT NULL
@@ -90,13 +97,13 @@ SELECT to_regprocedure('public.invoice_inventory_atomic()') IS NOT NULL
    );
 SQL
 )
-[[ "$prerequisites" == t ]] || fail 'The stage supply or purchase prerequisites are missing'
+[[ "$prerequisites" == t ]] || fail 'The production or purchase prerequisites are missing'
 
 stage_status 'backup and validate'
 backup_dir=$(
   umask 077
   mkdir -p -- "$HOME/backups"
-  mktemp -d "$HOME/backups/pre-2230-XXXXXX"
+  mktemp -d "$HOME/backups/pre-2231-XXXXXX"
 )
 (
   umask 077
@@ -116,15 +123,15 @@ backup_dir=$(
 stage_status 'database and frontend backups verified'
 
 stage_status 'verify inactive copy'
-release_dir=$(mktemp -d "$deploy_root/releases/$(date -u +%Y%m%d%H%M%S)-2230-XXXXXX")
+release_dir=$(mktemp -d "$deploy_root/releases/$(date -u +%Y%m%d%H%M%S)-2231-XXXXXX")
 cp -R -- "$dist/." "$release_dir"
 chmod -R u=rwX,go=rX "$release_dir"
 verify_files "$release_dir" || fail 'The inactive release differs from the approved CI manifest'
 
 migration_status() {
   psql_db -At <<'SQL'
-SELECT CASE coalesce(obj_description('public.guard_stage_supply_send()'::regprocedure, 'pg_proc'), '')
-  WHEN 'ERP 2.23.0 stage surplus' THEN 'installed'
+SELECT CASE coalesce(obj_description('public.submit_worker_output(jsonb)'::regprocedure, 'pg_proc'), '')
+  WHEN 'ERP 2.23.1 production diagnostics' THEN 'installed'
   WHEN '' THEN 'absent'
   ELSE 'unknown'
 END;
@@ -132,27 +139,27 @@ SQL
 }
 
 case "$(migration_status)" in
-  installed) stage_status 'stage supply migration already installed' ;;
+  installed) stage_status 'production diagnostics migration already installed' ;;
   absent)
     stage_status 'test candidate migration with rollback'
     psql_db -f - < "$stage/preflight.sql"
     [[ "$(readlink -f -- "$current")" == "$previous" ]] || fail 'Another process changed the active release'
     case "$(migration_status)" in
       absent)
-        stage_status 'apply stage supply migration'
+        stage_status 'apply production diagnostics migration'
         psql_db -f - < "$stage/migration.sql"
-        [[ "$(migration_status)" == installed ]] || fail 'Stage supply migration marker is missing after apply'
-        stage_status 'stage supply migration applied'
+        [[ "$(migration_status)" == installed ]] || fail 'Production diagnostics migration marker is missing after apply'
+        stage_status 'production diagnostics migration applied'
         ;;
-      installed) stage_status 'stage supply migration installed concurrently' ;;
-      *) fail 'Could not confirm stage supply migration status' ;;
+      installed) stage_status 'production diagnostics migration installed concurrently' ;;
+      *) fail 'Could not confirm production diagnostics migration status' ;;
     esac
     ;;
-  *) fail 'Could not confirm stage supply migration status' ;;
+  *) fail 'Could not confirm production diagnostics migration status' ;;
 esac
 stage_status 'test installed migration with rollback'
 psql_db -f - < "$stage/preflight-installed.sql"
-stage_status 'installed stage supply checks passed and rolled back'
+stage_status 'installed production diagnostics checks passed and rolled back'
 
 stage_status 'activate and verify release'
 [[ "$(readlink -f -- "$current")" == "$previous" ]] || fail 'Another process changed the active release'

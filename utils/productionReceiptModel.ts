@@ -1,3 +1,5 @@
+import { displayQuantity, operationError } from './operationError';
+
 /** Quantities use the receipt unit (pattern count or stock unit); different units are never added. */
 export type ReceiptLine = {
   id: string; product_name: string; unit: string; sent: number; received: number;
@@ -38,13 +40,20 @@ export function receiptTotals(lines: ReceiptLine[], proposed: Record<string, num
   return [...byUnit.values()];
 }
 export function validateReceiptAmounts(lines: ReceiptLine[], proposed: Record<string, number>) {
-  if (Object.keys(proposed).some(id => !lines.some(line => line.id === id))) return 'ردیف دریافت معتبر نیست.';
+  if (Object.keys(proposed).some(id => !lines.some(line => line.id === id))) return 'یکی از ردیف‌های دریافت در این رسید وجود ندارد. رسید را تازه کنید.';
   let total = 0;
-  for (const line of lines) {
-    const amount = Number(proposed[line.id] || 0);
-    if (!Number.isFinite(amount) || amount < 0 || amount > pendingReceiptAmount(line))
-      return 'مقدار دریافت باید بین صفر و ماندهٔ در انتظار دریافت باشد.';
-    if (['عدد', 'بسته'].includes(line.unit) && !Number.isInteger(amount)) return 'تعداد قطعه یا بسته باید عدد صحیح باشد.';
+  for (const [index, line] of lines.entries()) {
+    const amount = proposed[line.id] ?? 0;
+    const pending = pendingReceiptAmount(line);
+    const issue = (reason: string) => operationError(
+      [`ردیف ${displayQuantity(index + 1)}`, line.product_name, line.pattern_code].filter(Boolean).join('، ') + ' — ' + reason
+    ).message;
+    if (!Number.isFinite(amount)) return issue('مقدار دریافت را به‌صورت عدد وارد کنید.');
+    if (amount < 0) return issue('مقدار دریافت نمی‌تواند منفی باشد.');
+    if (amount > pending)
+      return issue(`مقدار دریافت ${displayQuantity(amount)} ${line.unit} از ماندهٔ قابل دریافت ${displayQuantity(pending)} ${line.unit} بیشتر است.`);
+    if (['عدد', 'بسته'].includes(line.unit) && !Number.isInteger(amount))
+      return issue(`مقدار واردشده ${displayQuantity(amount)} است. تعداد قطعه یا بسته باید عدد صحیح باشد.`);
     total += amount;
   }
   return total > 0 ? null : 'مقدار واقعی دریافت را وارد کنید.';

@@ -445,7 +445,7 @@ const TaskHandoverModal: React.FC<TaskHandoverModalProps> = ({
       ]}
     >
       <div className="production-delivery-content space-y-4" dir="rtl">
-        {error && <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-red-800">ثبت انجام نشد: {error}</div>}
+        {error && <div role="alert" className="whitespace-pre-line break-words rounded-lg border border-red-300 bg-red-50 p-3 text-red-800">{error}</div>}
         <div className="rounded-lg bg-amber-50 p-3 text-sm">{legacy
           ? 'سابقهٔ ثبت‌شده: موجودی این فرم قبلاً منتقل شده است. تأیید فقط امضای مسئول را ثبت می‌کند؛ اصلاح مقدار به بررسی مغایرت نیاز دارد.'
           : 'ذخیرهٔ این فرم موجودی را تغییر نمی‌دهد. سپس در بخش «ارسال و دریافت مواد»، تحویل‌دهنده ارسال و تحویل‌گیرنده مقدار واقعی را جداگانه تأیید می‌کنند.'}</div>

@@ -25,34 +25,36 @@ export default function StageOutputReceipts({context,readOnly=false}:{context:St
         const used=receipts.filter(r=>r.source_task_id===context.task.id&&r.route_id===route.id&&r.status!=='cancelled'&&!r.returned_at).reduce((sum,r)=>sum+Number(r.route_quantity||0),0);
         return [route.id,Math.max(0,route.perItem*context.quantity-used)];
       }));setQuantities(next);setRemaining(next);setFilled(true);setKeys({});setSuccess('ماندهٔ ثبت‌نشده طبق سفارش پر شد؛ پیش از ثبت می‌توانید عددها را تغییر دهید.');
-    }catch(e:any){setError(e.message);}finally{setBusy('');}
+    }catch(e){setError(receiptError(e).message);}finally{setBusy('');}
   }
   async function saveAll(){
     const rows=paths.outgoing.filter(x=>!x.route.cuttingConsumption&&(quantities[x.route.id]||0)>0);
     if(!rows.length){setError('مقداری برای ثبت باقی نمانده است.');return;}
-    if(rows.some(x=>!x.destination)){setError('مقصد بعضی قطعات مشخص نیست.');return;}
+    const missing=rows.filter(x=>!x.destination).map(x=>x.route.state);
+    if(missing.length){setError(receiptError('مرحلهٔ مقصد این قطعات در مسیر تولید مشخص نیست. '+missing.join('، ')).message);return;}
     setBusy('all');setError('');setSuccess('');
     const commands=rows.map(({route,destination})=>({order_id:context.orderId,source_task_id:context.task.id,destination_task_id:destination.id,route_id:route.id,quantity:quantities[route.id],request_key:keys[route.id]||crypto.randomUUID()}));
     setKeys(old=>({...old,...Object.fromEntries(commands.map(c=>[c.route_id,c.request_key]))}));
-    try{const {error}=await supabase.rpc('production_receipt_batch',{commands,operation:'draft'});if(error)throw receiptError(error);
+    try{const {error}=await supabase.rpc('production_receipt_batch',{commands,operation:'draft'});if(error)throw error;
       setQuantities({});setFilled(false);setKeys({});setSuccess('تمام پیش‌نویس‌های واردشده ثبت شدند؛ تأیید ارسال مرحلهٔ بعد است.');window.dispatchEvent(new Event(receiptChangedEvent));
-    }catch(e:any){setError(e.message);}finally{setBusy('');}
+    }catch(e){setError(receiptError(e,'ثبت گروهی خروجی‌ها').message);}finally{setBusy('');}
   }
   async function save(routeId:string,destinationId:string){
     const quantity=quantities[routeId]||0;
-    if(quantity<=0){setError('مقدار واقعی خروجی این نوبت را وارد کنید.');return;}
+    const item=paths.outgoing.find(x=>x.route.id===routeId)?.route.state;
+    if(quantity<=0){setError(receiptError('مقدار واقعی خروجی '+(item||'این نوبت')+' را وارد کنید.').message);return;}
     setError('');setSuccess('');setBusy(routeId);
     const requestKey=keys[routeId]||crypto.randomUUID();setKeys(old=>({...old,[routeId]:requestKey}));
     try{
       const {error}=await supabase.rpc('save_stage_route_receipt',{command:{order_id:context.orderId,source_task_id:context.task.id,destination_task_id:destinationId,route_id:routeId,quantity,request_key:requestKey}});
-      if(error)throw receiptError(error);
+      if(error)throw error;
       setQuantities(old=>({...old,[routeId]:0}));setRemaining(old=>({...old,[routeId]:0}));setKeys(old=>({...old,[routeId]:crypto.randomUUID()}));
       setSuccess('پیش‌نویس خروجی ثبت شد؛ در بخش تأییدها، ابتدا ارسال و سپس دریافت واقعی را تأیید کنید.');
       window.dispatchEvent(new Event(receiptChangedEvent));
-    }catch(e:any){setError(e.message);}finally{setBusy('');}
+    }catch(e){setError(receiptError(e,'ثبت پیش‌نویس خروجی').message);}finally{setBusy('');}
   }
   return <Card title={`ارسال خروجی‌های ${context.task.name} طبق شناسنامه`} dir="rtl">
-    {error&&<Alert type="error" showIcon message={error}/>}{success&&<Alert type="success" showIcon message={success}/>}
+    {error&&<Alert type="error" showIcon style={{whiteSpace:'pre-line',overflowWrap:'anywhere'}} message={error}/>}{success&&<Alert type="success" showIcon message={success}/>}
     <StageMaterialSupply taskId={context.task.id} canAllocate={!readOnly&&!completed} disabled={!!busy}/>
     <details><summary>برگشت به انبار، ضایعات و تسویه مصرف</summary><WorkerMaterialCases taskId={context.task.id}/></details>
     <p>موجودی دریافت‌شده یا ماندهٔ تأییدشده‌ای که به همین سفارش تخصیص یافته قابل برداشت است. پیش‌نویس موجودی را تغییر نمی‌دهد.</p>

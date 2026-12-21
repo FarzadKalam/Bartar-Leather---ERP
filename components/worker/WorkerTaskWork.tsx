@@ -2,6 +2,8 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Alert, Button, InputNumber, Select, Spin } from 'antd';
 import { formatGroupedNumberInput, parseGroupedNumberInput } from '../../utils/groupedNumberInput';
 import { workerNumber, workerSubmissionUncertain } from '../../utils/workerPortal';
+import { operationError } from '../../utils/operationError';
+import { useWorkerError } from './useWorkerError';
 import { workerOutputCommand, workerOutputProgress, workerTaskOutputs, type WorkerTaskContext } from '../../utils/workerTask';
 import type { WorkerGateway } from './WorkerPortalView';
 import StageMaterialSupply from '../production/StageMaterialSupply';
@@ -14,8 +16,9 @@ export default function WorkerTaskWork({ taskId, gateway, online, onBack, onRece
 }) {
  const [context,setContext]=useState<WorkerTaskContext|null>(null);
  const [amounts,setAmounts]=useState<Record<string,number>>({}),[bundles,setBundles]=useState<Record<string,string>>({});
- const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[success,setSuccess]=useState('');
+ const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[success,setSuccess]=useState('');
  const [uncertain,setUncertain]=useState(false),[completing,setCompleting]=useState(false);
+ const [error,setError]=useWorkerError(uncertain?'نتیجهٔ ثبت مشخص نیست. همین درخواست را دوباره بفرستید یا کار را تازه‌سازی کنید. ثبت تکراری نمی‌شود.':undefined);
  const inFlight=useRef(false),generation=useRef(0),request=useRef<{signature:string;key:string}|null>(null);
  async function load() {
   const current=++generation.current;setLoading(true);setError('');
@@ -25,7 +28,7 @@ export default function WorkerTaskWork({ taskId, gateway, online, onBack, onRece
    const initial:Record<string,string>={};
    for(const row of workerTaskOutputs(next).rows){const choices=next.bundles.filter(b=>b.product_id===row.productId);if(choices.length===1)initial[row.key]=choices[0].id;}
    setBundles(initial);
-  } catch(e:any){if(current===generation.current)setError(e.message||'خواندن کار انجام نشد.');}
+  } catch(e){if(current===generation.current)setError(operationError(e,'خواندن کار').message);}
   finally{if(current===generation.current)setLoading(false);}
  }
  useEffect(()=>{void load();return()=>{generation.current++;};},[taskId,gateway]);
@@ -38,18 +41,18 @@ export default function WorkerTaskWork({ taskId, gateway, online, onBack, onRece
   const signature=JSON.stringify([taskId,amounts,bundles]);
   if(request.current?.signature!==signature)request.current={signature,key:crypto.randomUUID()};
   let command;
-  try{command=workerOutputCommand(context,amounts,bundles,request.current.key);}catch(e:any){setError(e.message);return;}
+  try{command=workerOutputCommand(context,amounts,bundles,request.current.key);}catch(e){setError(operationError(e).message);return;}
   inFlight.current=true;setBusy(true);
   try{
    const result=await gateway.submitOutput(command);
    setSuccess(`کار و تحویل ثبت شد. ${result.receipts.map(r=>`رسید ${workerNumber(r.number)} برای ${r.stage}`).join('؛ ')} در انتظار تأیید نفر بعد است.`);
    await load();window.scrollTo({top:0,behavior:'auto'});
-  }catch(e:any){setError(e.message||'نتیجهٔ ثبت مشخص نشد.');setUncertain(workerSubmissionUncertain(e));}
+  }catch(e){const failure=operationError(e);setError(failure.message);setUncertain(workerSubmissionUncertain(failure));}
   finally{inFlight.current=false;setBusy(false);}
  }
  return <section className="worker-receipt" aria-label="انجام کار و تحویل بعدی">
   <div className="worker-task-toolbar"><Button disabled={busy} onClick={onBack}>بازگشت به کارهای من</Button><Button disabled={busy||!online} loading={loading} onClick={()=>void load()}>تازه‌سازی کار</Button></div>
-  {error&&<Alert type="error" showIcon message={error} description={uncertain?'می‌توانید همین درخواست را دوباره بفرستید یا کار را تازه‌سازی کنید. ثبت تکراری نمی‌شود.':undefined}/>}
+  {error}
   {success&&<Alert type="success" role="status" showIcon message={success}/>}
   {!online&&<Alert type="warning" message="برای ثبت کار به اینترنت وصل شوید."/>}
   <Spin spinning={loading}>{context&&<>

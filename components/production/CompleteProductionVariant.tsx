@@ -28,10 +28,10 @@ export default function CompleteProductionVariant({orderId,onClose,onCompleted}:
    const matches=ps.filter(p=>p.related_bom&&p.related_bom===result.data.bom_id);
    const savedParent=ps.find(p=>p.value===result.data.output_parent_product_id);
    setParent(savedParent?.value||(matches.length===1?matches[0].value:undefined));
-  }catch(e:any){if(active)setError(receiptError(e).message);}finally{if(active)setLoading(false);}}
+  }catch(e){if(active)setError(receiptError(e,'خواندن اطلاعات سفارش و محصول').message);}finally{if(active)setLoading(false);}}
   void load();return()=>{active=false;};
  },[orderId]);
- async function complete(){if(!order||!parent||!shelf){setError('محصول مادر و قفسه مقصد را انتخاب کنید.');return;}
+ async function complete(){if(!order||!parent||!shelf){setError(!order?'اطلاعات سفارش در دسترس نیست. فرم را دوباره باز کنید.':!parent?'محصول مادر را انتخاب کنید.':'قفسهٔ مقصد محصول تولیدشده را انتخاب کنید.');return;}
   setBusy(true);setError('');try{
    const ids=new Set<string>([parent]);
    for(const g of order.grid_materials||[])for(const p of g.pieces||[]){const id=p.selected_product_id||p.selectedProductId||g.header?.selected_product_id;if(id)ids.add(id);}
@@ -44,12 +44,12 @@ export default function CompleteProductionVariant({orderId,onClose,onCompleted}:
    if(result.error)throw result.error;
    message.success(`${result.data?.created?'محصول متغیر جدید ساخته شد':'محصول متغیر متناظر انتخاب شد'}؛ موجودی ثبت و تولید تکمیل شد.`);
    window.dispatchEvent(new Event(receiptChangedEvent));onCompleted();onClose();
-  }catch(e:any){setError(receiptError(e).message);}finally{setBusy(false);}}
+  }catch(e){setError(receiptError(e,'تکمیل سفارش تولید').message);}finally{setBusy(false);}}
  const change=()=>{request.current=crypto.randomUUID();};
  const popup=(trigger:HTMLElement)=>trigger.parentElement||document.body;
  return <Modal open title="ثبت محصول خروجی و تکمیل تولید" zIndex={12002} styles={{body:{maxHeight:'65vh',overflowY:'auto'}}} onCancel={()=>{if(!busy)onClose();}} onOk={()=>void complete()} okText="ثبت محصول و موجودی" cancelText="انصراف" confirmLoading={busy} okButtonProps={{disabled:loading||!order||!parent||!shelf}} width={760} destroyOnHidden>
   <Spin spinning={loading}><div dir="rtl" className="space-y-4">
-   {error&&<Alert type="error" showIcon message={error}/>}
+   {error&&<Alert type="error" showIcon style={{whiteSpace:'pre-line',overflowWrap:'anywhere'}} message={error}/>}
    <Alert type="info" message="تطبیق دقیق موادِ هر قطعه" description="ترکیب یکسان به موجودی همان محصول متغیر اضافه می‌شود؛ ترکیب جدید زیر محصول مادر ساخته می‌شود. فقط مواد دریافت‌شده و تأییدشدهٔ همین سفارش مصرف می‌شوند."/>
    <p>تعداد محصول خروجی: {Number(order?.quantity||0).toLocaleString('fa-IR')} عدد</p>
    <label className="block">محصول مادر<Select className="w-full" getPopupContainer={popup} aria-label="محصول مادر" showSearch optionFilterProp="label" value={parent} options={parents} disabled={busy} onChange={v=>{setParent(v);change();}} placeholder="مثلاً بایگان"/></label>

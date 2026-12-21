@@ -4,6 +4,8 @@ import { useCallback,useRef,useState } from 'react';
 import { Alert,Button,InputNumber } from 'antd';
 import type { ProductionReceipt } from '../../utils/productionReceiptModel';
 import {receiptTotals} from '../../utils/productionReceiptModel';
+import {operationError} from '../../utils/operationError';
+import {useWorkerError} from './useWorkerError';
 import {formatGroupedNumberInput,parseGroupedNumberInput} from '../../utils/groupedNumberInput';
 import {remainingReceipt,workerAction,workerNumber,workerReceiptCommand,workerSubmissionUncertain} from '../../utils/workerPortal';
 import WorkerKitSummary from './WorkerKitSummary';
@@ -12,7 +14,8 @@ import {receiptKitSummary} from '../../utils/workerReceiptGroups';
 export default function WorkerReceipt({receipt,receipts=[receipt],supplyGateway,online,canConfirm,onSubmit,onClose}:{receipt:ProductionReceipt;receipts?:ProductionReceipt[];supplyGateway?:ReceiptSupplyGateway;online:boolean;canConfirm:boolean;onSubmit:(command:ReturnType<typeof workerReceiptCommand>)=>Promise<void>;onClose:()=>void}) {
  const remaining=remainingReceipt(receipt);
  const [discrepancy,setDiscrepancy]=useState(false),[amounts,setAmounts]=useState(remaining);
- const [busy,setBusy]=useState(false),[error,setError]=useState(''),[uncertain,setUncertain]=useState(false);
+ const [busy,setBusy]=useState(false),[uncertain,setUncertain]=useState(false);
+ const [error,setError]=useWorkerError(uncertain?'نتیجهٔ ثبت مشخص نیست. به فهرست برگردید یا همین درخواست را دوباره امتحان کنید.':undefined);
  const lock=useRef(false),retry=useRef<{signature:string;key:string}|null>(null);
  const action=workerAction(receipt),receiving=action==='receive';
  const [supplyReady,setSupplyReady]=useState<Record<string,boolean>>({});
@@ -28,9 +31,9 @@ export default function WorkerReceipt({receipt,receipts=[receipt],supplyGateway,
   setError('');
   const signature=JSON.stringify([receipt.id,receipt.revision,action,amounts]);
   if(retry.current?.signature!==signature)retry.current={signature,key:crypto.randomUUID()};
-  let command;try{command=workerReceiptCommand(receipt,amounts,retry.current.key);}catch(e:any){setError(e.message);return;}
+  let command;try{command=workerReceiptCommand(receipt,amounts,retry.current.key);}catch(e){setError(operationError(e).message);return;}
   lock.current=true;setBusy(true);
-  try{await onSubmit(command);}catch(e:any){setError(e.message);const unknown=workerSubmissionUncertain(e);setUncertain(unknown);if(!unknown)setRefreshKey(n=>n+1);}finally{lock.current=false;setBusy(false);}
+  try{await onSubmit(command);}catch(e){const failure=operationError(e);setError(failure.message);const unknown=workerSubmissionUncertain(failure);setUncertain(unknown);if(!unknown)setRefreshKey(n=>n+1);}finally{lock.current=false;setBusy(false);}
  }
  return <section className="worker-receipt" aria-label="رسید تحویل">
   <Button onClick={onClose} disabled={busy}>بازگشت به کارهای من</Button>
@@ -38,7 +41,7 @@ export default function WorkerReceipt({receipt,receipts=[receipt],supplyGateway,
   <p>{receipt.order_name}</p>
   <p>شماره سفارش تولید: {receipt.order_code||'ثبت نشده'}</p>
   <div className="worker-party"><span>از: {receipt.sender_name}</span><span>به: {receipt.receiver_name}</span><span>مرحله: {receipt.stage_name}</span></div>
-  {error&&<Alert type="error" showIcon message={error} description={uncertain?'نتیجهٔ ثبت مشخص نیست. به فهرست برگردید یا همین درخواست را دوباره امتحان کنید.':undefined}/>}
+  {error}
   {!online&&<Alert type="warning" message="اینترنت قطع است؛ تأیید پس از اتصال امکان‌پذیر است."/>}
   {!canConfirm&&<Alert type="warning" message="مجوز تأیید برای حساب شما فعال نیست. از مدیر بخواهید دسترسی ثبت در وظایف یا تولید را فعال کند."/>}
   {receiving&&<p>اقلام زیر را بررسی کنید. اگر مقدارها درست است، «کامل تحویل گرفتم» را بزنید.</p>}

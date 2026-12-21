@@ -44,28 +44,30 @@ export default function CuttingReceiptForm({ context, onSaved }: {context:Cuttin
     try{const receipts=await listReceipts([context.orderId]);
       const lines=receipts.filter(r=>r.source_task_id===context.source.id&&r.destination_task_id===context.destination.id&&r.status!=='cancelled'&&!r.returned_at).flatMap(r=>r.lines);
       setCounts(Object.fromEntries(cfg.patterns.map(p=>[p.code,Math.max(0,p.count*context.quantity-lines.filter(l=>l.pattern_code===p.code).reduce((sum,l)=>sum+Number(l.sent),0))])));setRequestKey(crypto.randomUUID());
-    }catch(e:any){setError(e.message);}finally{setBusy(false);}
+    }catch(e){setError(receiptError(e).message);}finally{setBusy(false);}
   }
   async function save(){
     setError('');setSuccess('');
         const rows=cfg.patterns.map(p=>({code:p.code,quantity:Number(counts[p.code]||0),bundle_id:patternBundles[p.code]})).filter(r=>r.quantity>0);
-    if(rows.some(r=>!r.bundle_id)){setError('بستهٔ چرم هر الگو را انتخاب کنید.');return;}
-    if(!rows.length || rows.some(r=>!Number.isInteger(r.quantity))){setError('تعداد صحیح و مثبت قطعات این نوبت را وارد کنید.');return;}
+    const missing=rows.filter(r=>!r.bundle_id).map(r=>r.code);
+    if(missing.length){setError(receiptError('بستهٔ مصرف‌شده را برای این الگوها انتخاب کنید. '+missing.join('، ')).message);return;}
+    const fractional=rows.filter(r=>!Number.isInteger(r.quantity)).map(r=>r.code);
+    if(fractional.length){setError(receiptError('تعداد قطعات این الگوها باید عدد صحیح باشد. '+fractional.join('، ')).message);return;}
+    if(!rows.length){setError('تعداد صحیح و مثبت قطعات این نوبت را وارد کنید.');return;}
     setBusy(true);
     try{
       const {error}=await supabase.rpc('save_cutting_receipt',{command:{order_id:context.orderId,route_id:context.route.id,
         source_task_id:context.source.id,destination_task_id:context.destination.id,request_key:requestKey,rows}});
-      if(error)throw receiptError(error);
+      if(error)throw error;
       setCounts({});setRequestKey(crypto.randomUUID());setSuccess('پیش‌نویس تعدادی ثبت شد. تأیید ارسال و سپس دریافت تعداد واقعی را در بخش ارسال و دریافت انجام دهید.');
       window.dispatchEvent(new Event(receiptChangedEvent));onSaved();
-    }catch(e:any){setError(e.message);}finally{setBusy(false);}
+    }catch(e){setError(receiptError(e,'ثبت پیش‌نویس قطعات برش').message);}finally{setBusy(false);}
   }
   return <Card title="تحویل قطعات برش اول به لیزر" dir="rtl">
-    {error&&<Alert type="error" showIcon message={error}/>}{success&&<Alert type="success" showIcon message={success}/>}
+    {error&&<Alert type="error" showIcon style={{whiteSpace:'pre-line',overflowWrap:'anywhere'}} message={error}/>}{success&&<Alert type="success" showIcon message={success}/>}
     <p>تحویل‌دهنده: {names[0]||'در حال بارگذاری'} | تحویل‌گیرنده: {names[1]||'در حال بارگذاری'}</p>
     <Alert type="info" message="مصرف چرم خام بر اساس مساحت الگوهای تولیدشده و پرت چرم"
       description={`نیاز این خط: ${planned.pieces.toLocaleString('fa-IR')} تکه؛ مساحت برنامه‌ریزی‌شده با پرت: ${planned.consumptionAreaMm2.toLocaleString('fa-IR')} میلی‌متر مربع. ذخیرهٔ پیش‌نویس موجودی را تغییر نمی‌دهد.`}/>
-
     <Button className="my-3" disabled={busy} onClick={()=>void fillAll()}>پرکردن ماندهٔ همهٔ الگوها طبق سفارش</Button>
     <div className="grid gap-3 sm:grid-cols-2">{cfg.patterns.map(p=><label key={p.code}>{p.code} — {p.lengthMm} × {p.widthMm} میلی‌متر؛ تعداد تحویل این نوبت
       <Select className="w-full" placeholder="چرم و بستهٔ این الگو" value={patternBundles[p.code]} options={bundles.filter(b=>b.productId===patternProducts[p.code])} onChange={v=>setPatternBundles(old=>({...old,[p.code]:v}))} disabled={busy}/>

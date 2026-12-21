@@ -2,7 +2,7 @@ import ReceiptBatchActions from './ReceiptBatchActions';
 import StageSupplyApproval from './StageSupplyApproval';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, Empty, Input, InputNumber, Modal, Space, Tag } from 'antd';
-import { listReceipts, receiptAction, receiptChangedEvent } from '../../utils/productionReceipts';
+import { listReceipts, receiptAction, receiptChangedEvent, receiptError } from '../../utils/productionReceipts';
 import { pendingReceiptAmount, receiptTotals, validateReceiptAmounts, type ProductionReceipt } from '../../utils/productionReceiptModel';
 
 const labels = { draft: 'پیش‌نویس؛ بدون اثر بر موجودی', sent: 'در انتظار دریافت', partial: 'دریافت ناقص؛ مانده باز است', received: 'دریافت کامل', cancelled: 'لغوشده' };
@@ -16,7 +16,7 @@ export default function ProductionReceiptBoard({ orderIds, onChanged, taskId, di
   const inFlight = useRef(false), retry = useRef<{ signature: string; id: string } | null>(null);
   const selected = receipts.find(r => r.id === selectedId);
   const refresh = useCallback(async () => {
-    try { const data=await listReceipts(key ? key.split(',') : []); setReceipts(taskId && direction ? data.filter(r=>(direction==='incoming'?r.destination_task_id:r.source_task_id)===taskId) : data); setError(''); } catch (e: any) { setError(e.message); }
+    try { const data=await listReceipts(key ? key.split(',') : []); setReceipts(taskId && direction ? data.filter(r=>(direction==='incoming'?r.destination_task_id:r.source_task_id)===taskId) : data); setError(''); } catch (e) { setError(receiptError(e,'خواندن رسیدها').message); }
   }, [key,taskId,direction]);
   useEffect(() => { void refresh(); const changed = () => { void refresh(); };
     window.addEventListener(receiptChangedEvent, changed); return () => window.removeEventListener(receiptChangedEvent, changed);
@@ -37,9 +37,9 @@ export default function ProductionReceiptBoard({ orderIds, onChanged, taskId, di
       setQuantities({}); setReason(''); retry.current = null; await refresh(); onChanged?.();
       setSelectedId(null);
       setSuccess(action === 'send' ? 'ارسال ثبت شد؛ موجودی مقصد تا تأیید دریافت قابل استفاده نیست.' : action === 'receive' ? 'فقط مقدار دریافت واقعی به موجودی مقصد اضافه شد.' : 'پیش‌نویس لغو شد؛ موجودی تغییری نکرد.');
-    } catch (e: any) {
+    } catch (e) {
       // A lost response may follow a committed receipt. Never retain the previous input as a new receipt.
-      setQuantities({}); retry.current = null; setActionError(e.message); await refresh();
+      setQuantities({}); retry.current = null; setActionError(receiptError(e).message); await refresh();
     }
     finally { inFlight.current = false; setLoading(false); }
   };
@@ -63,7 +63,7 @@ export default function ProductionReceiptBoard({ orderIds, onChanged, taskId, di
         {selected && ['sent','partial'].includes(selected.status) && <Button type="primary" loading={loading} disabled={!selected.can_receive && !selected.can_proxy} onClick={() => void act('receive')}>تأیید مقدار دریافت این نوبت</Button>}
       </Space>}>
       {selected && <div dir="rtl" className="space-y-3">
-        {actionError && <Alert type="error" showIcon message="ثبت انجام نشد" description={actionError} />}
+        {actionError && <Alert type="error" showIcon style={{whiteSpace:'pre-line',overflowWrap:'anywhere'}} message={actionError} />}
         <Alert type="info" message={labels[selected.status]} description={selected.status === 'draft'
           ? 'این فرم هنوز اثری بر موجودی ندارد. پس از تأیید ارسال، تحویل‌گیرنده مقدار واقعی را وارد می‌کند. برای اصلاح پیش‌نویس، آن را لغو و فرم اصلاح‌شده را ثبت کنید.'
           : selected.status === 'received' ? 'مقادیر نمایش‌داده‌شده، سابقهٔ دریافت تأییدشده‌اند. موجودی فعلی ممکن است با ادامهٔ تولید یا برگشت به مبدأ تغییر کرده باشد.'

@@ -2,6 +2,9 @@ import { supabase } from '../supabaseClient';
 import type { Command } from './productionTransaction';
 import type { ProductionReceipt } from './productionReceiptModel';
 import { normalizeUnitValue } from './unitConversions';
+import { operationError as receiptError } from './operationError';
+
+export { receiptError };
 
 export const receiptChangedEvent = 'production-receipts-changed';
 let transitShelfPromise: Promise<string> | undefined;
@@ -12,17 +15,10 @@ export function productionTransitShelf(): Promise<string> {
     return data.shelf_id as string;
   })();
 }
-export function receiptError(error: any): Error {
-  const message = error?.code === 'PGRST202' || error?.code === '42P01'
-    ? 'روال جدید ارسال و دریافت هنوز روی این پایگاه نصب نشده است. ابتدا نسخهٔ محلی را تست کنید.'
-    : /\b[0-9a-f]{8}-[0-9a-f-]{27,}\b/i.test(error?.message || '')
-      ? 'ثبت تحویل انجام نشد؛ فرم و موجودی بسته‌ها را تازه کنید.' : error?.message || 'ثبت تحویل انجام نشد.';
-  return Object.assign(new Error(message), { code: error?.code });
-}
 export async function listReceipts(orderIds: string[]): Promise<ProductionReceipt[]> {
   if (!orderIds.length) return [];
   const { data, error } = await supabase.rpc('list_production_receipts', { order_ids: orderIds });
-  if (error) throw receiptError(error);
+  if (error) throw receiptError(error, 'خواندن رسیدها');
   return data || [];
 }
 export async function receiptAction(id: string, revision: number, action: string, quantities: Record<string, number>, reason: string, requestKey: string) {
@@ -35,15 +31,20 @@ export async function saveReceiptDrafts(command: Command) {
   if (command.deltas?.some(d => d.delta !== 0)) throw new Error('ضایعات را جدا از فرم ارسال ثبت کنید؛ پیش‌نویس تحویل نباید موجودی را تغییر دهد.');
   const documents = new Map<string, any>();
   const ids = [...new Set((command.moves || []).map(m => m.product_id))];
-  const { data: products, error: unitError } = await supabase.from('products').select('id,main_unit').in('id', ids);
-  if (unitError) throw receiptError(unitError);
-  for (const move of command.moves || []) {
-    const unit = products?.find(p => p.id === move.product_id)?.main_unit;
-    if (!unit || (move.unit && normalizeUnitValue(move.unit) !== normalizeUnitValue(unit))) throw new Error('مقدار تحویل باید با واحد اصلی محصول ثبت شود.');
+  const { data: products, error: unitError } = await supabase.from('products').select('id,name,main_unit').in('id', ids);
+  if (unitError) throw receiptError(unitError, 'خواندن واحد اصلی کالاها');
+  for (const [index, move] of (command.moves || []).entries()) {
+    const product = products?.find(p => p.id === move.product_id);
+    const row = 'ردیف ' + (index + 1).toLocaleString('fa-IR') + (product?.name ? '، ' + product.name : '');
+    const unit = product?.main_unit;
+    if (!product) throw receiptError(row + ' — محصول در فهرست کالاهای در دسترس پیدا نشد.');
+    if (!unit) throw receiptError(row + ' — واحد اصلی این محصول تعریف نشده است.');
+    if (move.unit && normalizeUnitValue(move.unit) !== normalizeUnitValue(unit))
+      throw receiptError(row + ' — مقدار تحویل را به «' + unit + '» وارد کنید. واحد فعلی «' + move.unit + '» است.');
     const log = command.transfers?.find(t => t.product_id === move.product_id && t.from_shelf_id === move.source_shelf_id
       && t.to_shelf_id === move.target_shelf_id && t.source_bundle_id === move.source_bundle_id && t.target_bundle_id === move.target_bundle_id);
     const order = command.orders.find(o => o.id === log?.production_order_id) || (command.orders.length === 1 ? command.orders[0] : null);
-    if (!order) throw new Error('سفارش مربوط به این ردیف تحویل مشخص نیست.');
+    if (!order) throw receiptError(row + ' — سفارش تولید مربوط به این ردیف تحویل مشخص نیست.');
     const task = command.tasks?.find(t => {
       if (t.orderId ? t.orderId !== order.id : command.orders.length > 1) return false;
       const form = (t.recurrence as any)?.production_handover;
