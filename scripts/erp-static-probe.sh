@@ -34,6 +34,17 @@ for area in ('sites-enabled','conf.d'):
         report('ROOT_MATCH',bool(re.search(r'root\s+/var/www/erp-mehrbanoo/current/?\s*;',cfg)))
         report('TLS',bool(re.search(r'listen\s+[^;]*443',cfg)))
         report('ASSETS_LOCATION',bool(re.search(r'location\s+[^{;]*assets',cfg)))
+        # Only report vhost characteristics. Never print another domain or server config.
+        for block in re.split(r'\bserver\s*\{',cfg)[1:]:
+            if not re.search(r'\bserver_name\b[^;]*\bmehrbanoo\.tazesystem\.ir\b',block): continue
+            if not re.search(r'\blisten\s+[^;]*443',block): continue
+            report('TLS_DEDICATED',bool(re.search(r'\bserver_name\s+mehrbanoo\.tazesystem\.ir\s*;',block)))
+            report('TLS_ROOT',bool(re.search(r'\broot\s+/var/www/erp-mehrbanoo/current/?\s*;',block)))
+            report('TLS_PROXY',bool(re.search(r'\b(?:proxy|fastcgi|uwsgi)_pass\s',block)))
+            report('TLS_LOCATIONS',len(re.findall(r'\blocation\s',block)))
+            report('TLS_SPA',bool(re.search(r'\btry_files\s+[^;]*/index\.html',block)))
+            report('TLS_OWNER_ROOT',fn.stat().st_uid==0)
+            report('TLS_CONFIG_STANDARD',fn.resolve().parent in [base/'sites-available',base/'sites-enabled'])
         report('PROXY',bool(re.search(r'\b(?:proxy|fastcgi|uwsgi)_pass\s',cfg)))
         report('SHARED',any(x.strip()!='mehrbanoo.tazesystem.ir' for x in re.findall(r'\bserver_name\s+([^;]+);',cfg)))
         report('DEPLOY_INCLUDE',bool(re.search(r'\binclude\s+/var/www/erp-mehrbanoo/',cfg)))
