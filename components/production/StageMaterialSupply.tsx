@@ -1,11 +1,13 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {Alert,Button,Card,InputNumber,Spin} from 'antd';
 import {allocateStageSupply,loadStageSupply,type StageSupplyItem,type AllocationCommand} from '../../utils/stageSupply';
 import {workerNumber} from '../../utils/workerPortal';
 import {receiptChangedEvent} from '../../utils/productionReceipts';
 
-export default function StageMaterialSupply({taskId,canAllocate=true,online=true,disabled=false,onChanged,load=loadStageSupply,allocate=allocateStageSupply}:{
+export default function StageMaterialSupply({taskId,canAllocate=true,online=true,disabled=false,onChanged,load=loadStageSupply,allocate=allocateStageSupply,renderSummary,refreshVersion=0}:{
  taskId:string;canAllocate?:boolean;online?:boolean;disabled?:boolean;onChanged?:()=>void;
+ renderSummary?:(items:StageSupplyItem[])=>ReactNode;
+ refreshVersion?:number;
  load?:(id:string)=>Promise<StageSupplyItem[]>;allocate?:(command:AllocationCommand)=>Promise<void>;
 }){
  const [items,setItems]=useState<StageSupplyItem[]>([]),[amounts,setAmounts]=useState<Record<string,number>>({});
@@ -13,7 +15,7 @@ export default function StageMaterialSupply({taskId,canAllocate=true,online=true
  const generation=useRef(0),inFlight=useRef(false),retry=useRef<{signature:string;command:AllocationCommand}|null>(null);
  const eventRefresh=useRef<Promise<void>>();
  async function refresh(){const current=++generation.current;setLoading(true);setError('');try{const data=await load(taskId);if(current!==generation.current)return;setItems(data);setAmounts(Object.fromEntries(data.map(x=>[x.product_id,x.can_allocate])));}catch(e:any){if(current===generation.current)setError(e.message);}finally{if(current===generation.current)setLoading(false);}}
- useEffect(()=>{void refresh();const changed=()=>{eventRefresh.current=refresh();};window.addEventListener(receiptChangedEvent,changed);return()=>{generation.current++;window.removeEventListener(receiptChangedEvent,changed);};},[taskId,load]);
+ useEffect(()=>{void refresh();const changed=()=>{eventRefresh.current=refresh();};window.addEventListener(receiptChangedEvent,changed);return()=>{generation.current++;window.removeEventListener(receiptChangedEvent,changed);};},[taskId,load,refreshVersion]);
  async function useStock(item:StageSupplyItem){if(inFlight.current||disabled||!online||!canAllocate)return;
   const quantity=amounts[item.product_id]||0;if(quantity<=0)return;
   const signature=JSON.stringify([taskId,item.product_id,quantity]);if(retry.current?.signature!==signature)retry.current={signature,command:{task_id:taskId,product_id:item.product_id,quantity,request_key:crypto.randomUUID()}};
@@ -29,6 +31,7 @@ export default function StageMaterialSupply({taskId,canAllocate=true,online=true
  }
  return <Card className="my-3" dir="rtl"><div className="flex flex-wrap items-center justify-between gap-2 mb-3"><strong>مواد موجود در این مرحله</strong><Button disabled={!!busy||!online||loading} onClick={()=>void refresh()}>تازه‌سازی موجودی</Button></div>
   {error&&<Alert type="error" message={error}/>} {success&&<Alert type="success" role="status" message={success}/>}
+  {!loading&&!error&&renderSummary?.(items)}
   <Spin spinning={loading}>{items.map(item=><article key={item.product_id} className="rounded-lg border p-3 my-3">
    <strong>{item.name}</strong>
    <p>نیاز کل {workerNumber(item.required)} · ماندهٔ نیاز این سفارش {workerNumber(item.remaining)} {item.unit}</p>

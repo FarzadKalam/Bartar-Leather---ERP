@@ -46,13 +46,54 @@ const context:WorkerTaskContext={task:{id:'laser',name:'لیزر',production_she
  tasks:[{id:'skiver',name:'لویس',production_shelf_id:'skive-s',person_name:'مسئول لویس',has_assignee:true},{id:'packer',name:'بسته‌بندی',production_shelf_id:'pack-s',person_name:'مسئول بسته‌بندی',has_assignee:true}],
  stages:[{id:'laser',name:'لیزر',materialRoutes:[{id:'ch1',from:'laser',to:'skive',state:'CH1',unit:'عدد',perItem:2,mode:'piece',material:'["leather","ch1"]',materialName:'چرم'},
  {id:'ch2',from:'laser',to:'pack',state:'CH2',unit:'عدد',perItem:12,mode:'piece',material:'["leather","ch2"]',materialName:'چرم'}]},{id:'skive',name:'لویس'},{id:'pack',name:'بسته‌بندی'}],
- receipts:[],materials:[],bundles:[],onHold:false,orderComplete:false,canSubmit:true,canComplete:true};
+ receipts:[],materials:[{key:'leather',product_id:'raw'}],bundles:[],onHold:false,orderComplete:false,canSubmit:true,canComplete:true};
 let outputRows=workerTaskOutputs(context).rows;assert.deepEqual(outputRows.map(r=>r.planned),[14,84]);
 assert.deepEqual(outputRows.map(r=>r.destination?.person_name),['مسئول لویس','مسئول بسته‌بندی']);
 const outputCommand=workerOutputCommand(context,Object.fromEntries(outputRows.map(r=>[r.key,r.remaining])),{},'output-key');
 assert.deepEqual(outputCommand.rows,[{route_id:'ch1',quantity:14},{route_id:'ch2',quantity:84}]);
 assert.throws(()=>workerOutputCommand(context,{[outputRows[0].key]:15},{},'output-key'));
 assert.throws(()=>workerOutputCommand(context,{[outputRows[0].key]:0.5},{},'output-key'));
+
+// An ordinary route must use its own reference, never another group's selected product.
+const mixed=structuredClone(context);
+const [foamRoute,bulkRoute]=mixed.stages[0].materialRoutes!;
+Object.assign(foamRoute,{state:'تکهٔ فوم',routeCode:'FO1',material:'["foam","piece"]',materialName:'فوم',bomGroup:'["leather"]'});
+Object.assign(bulkRoute,{state:'چرم',mode:'bulk',unit:'متر',material:'["leather"]'});
+mixed.materials.push({key:'foam',product_id:null});
+const [blocked,valid]=workerTaskOutputs(mixed).rows;
+assert.equal(blocked.routeCode,'FO1');
+assert.match(blocked.issue!,/کالا انتخاب نشده/);
+assert.equal(blocked.productId,undefined);
+assert.equal(valid.issue,undefined);
+assert.equal(valid.productId,'raw');
+assert.throws(()=>workerOutputCommand(mixed,{[blocked.key]:1,[valid.key]:2},{},'batch'),/فوم.*کالا انتخاب نشده/);
+assert.deepEqual(workerOutputCommand(mixed,{[blocked.key]:0,[valid.key]:2.5},{},'partial').rows,
+  [{route_id:bulkRoute.id,quantity:2.5}],'a manually entered valid route remains usable independently');
+mixed.materials[1].product_id='foam-product';
+assert.equal(workerTaskOutputs(mixed).rows[0].issue,undefined);
+assert.equal(workerTaskOutputs(mixed).rows[0].productId,'foam-product');
+
+const cutting=structuredClone(mixed);
+const pattern={lengthMm:10,widthMm:5,count:1};
+cutting.stages[0].materialRoutes=[{...foamRoute,material:'["leather"]:intermediate',bomGroup:'["leather"]',
+  cuttingConsumption:{basis:'patterns',standardAreaMm2:0,wastePercent:0,
+    patterns:[{...pattern,code:'MA1'},{...pattern,code:'MA2',materialGroup:'dark'}]}}];
+cutting.materials.push({key:'dark',product_id:null});
+const [defaultPattern,overridePattern]=workerTaskOutputs(cutting).rows;
+assert.equal(defaultPattern.productId,'raw');
+assert.equal(defaultPattern.issue,undefined);
+assert.equal(overridePattern.routeCode,undefined);
+assert.match(overridePattern.issue!,/کالا انتخاب نشده/);
+cutting.materials[2].product_id='dark-product';
+cutting.materials[0].product_id=null;
+cutting.bundles.push({id:'dark-bundle',product_id:'dark-product',label:'تیره',stock:250,unit:'میلیمتر مربع'});
+const reassigned=workerTaskOutputs(cutting).rows;
+assert.match(reassigned[0].issue!,/کالا انتخاب نشده/);
+assert.equal(reassigned[1].issue,undefined,'a pattern override uses its own selected material');
+assert.deepEqual(workerOutputCommand(cutting,{[overridePattern.key]:1},{[overridePattern.key]:'dark-bundle'},'cutting').rows,
+  [{route_id:foamRoute.id,patterns:[{code:'MA2',quantity:1,bundle_id:'dark-bundle'}]}]);
+console.log('PASS worker route materials, manual partial output and per-pattern material selection.');
+
 context.receipts=[{...receipt,id:'out1',source_task_id:'laser',destination_task_id:'skiver',route_id:'ch1',route_quantity:6,
  lines:[{id:'piece',product_name:'CH1',unit:'عدد',sent:6,received:4}]},{...receipt,id:'out2',source_task_id:'laser',destination_task_id:'packer',route_id:'ch2',route_quantity:36,
  lines:[{id:'piece2',product_name:'CH2',unit:'عدد',sent:36,received:36}]}];

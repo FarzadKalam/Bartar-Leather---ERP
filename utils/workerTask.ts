@@ -7,33 +7,62 @@ export type WorkerStageTask = {id:string;name:string;production_shelf_id:string|
 export type WorkerTaskContext = {
  task:WorkerStageTask;orderId:string;orderName:string;quantity:number;orderQuantity?:number;stages:PlanStage[];tasks:WorkerStageTask[];
  receipts:(Omit<ProductionReceipt,'lines'> & {lines:(ReceiptLine & {product_id?:string})[]})[];
- materials:{key:string;product_id:string;product_name?:string}[];bundles:{id:string;product_id:string;label:string;stock:number;unit:string}[];
+ materials:{key:string;product_id:string|null;product_name?:string}[];bundles:{id:string;product_id:string;label:string;stock:number;unit:string}[];
  onHold:boolean;orderComplete:boolean;canSubmit:boolean;canComplete:boolean;
 };
 export type WorkerOutputRow = {
  key:string;routeId:string;name:string;unit:string;perItem:number;planned:number;drafted:number;sent:number;received:number;remaining:number;
- materialName?:string;destination:WorkerStageTask|null;patternCode?:string;productId?:string;issue?:string;
+ materialName?:string;destination:WorkerStageTask|null;patternCode?:string;routeCode?:string;productId?:string;issue?:string;issues?:string[];
 };
 const round=(value:number)=>Number(value.toFixed(9));
+
+// The ordinary receipt engine reads route.material, even if a stale bomGroup is present.
+function routeGroupKey(value:string|undefined, cutting:boolean):string|undefined {
+ try {
+  const ref:unknown=JSON.parse(value||'[]');
+  if(!Array.isArray(ref)||(ref.length!==1&&(cutting||ref.length!==2)))return undefined;
+  if(!ref.every(key=>typeof key==='string' ? key.trim().length>0 : Number.isSafeInteger(key)))return undefined;
+  return String(ref[0]);
+ } catch {return undefined;}
+}
+
 export function workerTaskOutputs(context:WorkerTaskContext) {
  const paths=stageHandoverRoutes(context.stages,context.task,context.tasks);
  const rows:WorkerOutputRow[]=[];
+ const groups=new Map<string,WorkerTaskContext['materials'][number]|null>();
+ for(const material of context.materials) {
+  const key=String(material.key??'');
+  // A duplicate group must never silently choose the first matching product.
+  groups.set(key,groups.has(key)?null:material);
+ }
  const receipts=context.receipts.filter(r=>r.source_task_id===context.task.id&&r.status!=='cancelled'&&!r.returned_at);
  for(const {route,destination} of paths.outgoing) {
   const patternConfig=route.cuttingConsumption;
-  let productId:string|undefined;
-  if(patternConfig) {
-   try {const [key]=JSON.parse(route.bomGroup||'[]');productId=context.materials.find(m=>m.key===key)?.product_id;}catch{/* show configuration error below */}
-  }
+  const defaultGroup=routeGroupKey(patternConfig?route.bomGroup:route.material,!!patternConfig);
+  const routeCode=patternConfig?undefined:route.routeCode?.trim();
   const parts=patternConfig?patternConfig.patterns.map(p=>({name:p.code,perItem:p.count,unit:'عدد',patternCode:p.code,materialGroup:p.materialGroup})):
    [{name:route.state,perItem:route.perItem,unit:route.unit,patternCode:undefined,materialGroup:undefined}];
   for(const part of parts) {
-   const patternProductId=part.materialGroup ? context.materials.find(m=>m.key===part.materialGroup)?.product_id : productId;
+   const groupKey=part.materialGroup||defaultGroup;
+   const material=groupKey?groups.get(groupKey):undefined;
+   const productId=material?.product_id?.trim()||undefined;
+   const issues:string[]=[];
+   if(!groupKey?.trim())issues.push('مرجع گروه ماده در مسیر این خروجی معتبر نیست. مسئول تولید مسیر را در شناسنامهٔ سفارش اصلاح کند.');
+   else if(material===undefined)issues.push('گروه مادهٔ این خروجی در سفارش پیدا نشد. مسئول تولید ارتباط قطعه و گروه را بررسی کند.');
+   else if(material===null)issues.push('شناسهٔ گروه ماده در سفارش تکراری است. مسئول تولید ارتباط قطعه و گروه را اصلاح کند.');
+   else if(!productId)issues.push('برای این گروه ماده کالا انتخاب نشده است. مسئول تولید کالای واقعی را در مواد همین سفارش انتخاب و ذخیره کند.');
+   if(!context.task.production_shelf_id?.trim())issues.push(`قفسهٔ مبدأ در مرحلهٔ «${context.task.name}» تعیین نشده است.`);
+   if(!destination)issues.push('مرحلهٔ بعد مشخص نیست. مسئول تولید مسیر را اصلاح کند.');
+   else {
+    if(!destination.has_assignee)issues.push('مسئول مرحلهٔ بعد تعیین نشده است.');
+    if(!destination.production_shelf_id?.trim())issues.push(`قفسهٔ مقصد در مرحلهٔ «${destination.name}» تعیین نشده است.`);
+    else if(destination.production_shelf_id===context.task.production_shelf_id)issues.push('قفسهٔ مبدأ و مقصد یکسان است. مسئول تولید برای این دو مرحله قفسه‌های جدا انتخاب کند.');
+   }
    let drafted=0,sent=0,received=0;
    for(const receipt of receipts) {
     if(receipt.destination_task_id!==destination?.id)continue;
     if(part.patternCode) {
-     for(const line of receipt.lines.filter(l=>l.pattern_code===part.patternCode&&l.product_id===patternProductId)) {
+     for(const line of receipt.lines.filter(l=>productId&&l.pattern_code===part.patternCode&&l.product_id===productId)) {
       if(receipt.status==='draft')drafted+=Number(line.sent);else sent+=Number(line.sent);
       received+=Number(line.received);
      }
@@ -43,11 +72,12 @@ export function workerTaskOutputs(context:WorkerTaskContext) {
     }
    }
    const planned=round(Number(part.perItem)*Number(context.quantity));
+   if(!Number.isFinite(planned)||planned<=0)issues.push('تعداد موردنیاز در شناسنامه معتبر نیست.');
    rows.push({key:JSON.stringify([route.id,part.patternCode||'']),routeId:route.id,name:part.name,unit:part.unit,perItem:Number(part.perItem),
     planned,drafted:round(drafted),sent:round(sent),received:round(received),remaining:round(Math.max(0,planned-drafted-sent)),destination,
-    patternCode:part.patternCode,productId:patternProductId,materialName:context.materials.find(m=>m.product_id===patternProductId)?.product_name||route.materialName,
-    issue:!destination?'مرحلهٔ بعد مشخص نیست؛ مسئول تولید مسیر را اصلاح کند.':!destination.has_assignee?'مسئول مرحلهٔ بعد تعیین نشده است.':
-     !Number.isFinite(planned)||planned<=0?'تعداد موردنیاز در شناسنامه معتبر نیست.':patternConfig&&!productId?'متریال الگو مشخص نیست.':undefined});
+    patternCode:part.patternCode,routeCode:routeCode&&routeCode!==part.name?routeCode:undefined,
+    productId,materialName:material?.product_name||route.materialName,
+    issues,issue:issues.join(' ')||undefined});
   }
  }
  return {rows,final:paths.final};
