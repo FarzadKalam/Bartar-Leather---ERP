@@ -1,5 +1,5 @@
 import './production/stageStrip.css';
-import { taskWithProductionProgress, stageReceiptDisplayRows } from '../utils/productionStageDisplay';
+import { taskWithProductionProgress, stageReceiptDisplayRows, stageReceiptActivity, stageProgressDisplay } from '../utils/productionStageDisplay';
 import type { ProductionReceipt } from '../utils/productionReceiptModel';
 import StageOutputReceipts, {type StageOutputContext} from './production/StageOutputReceipts';
 import CuttingReceiptForm, { type CuttingContext } from './production/CuttingReceiptForm';
@@ -34,7 +34,7 @@ import persian_fa from 'react-date-object/locales/persian_fa';
 import gregorian from 'react-date-object/calendars/gregorian';
 import gregorian_en from 'react-date-object/locales/gregorian_en';
 import { prepareProductionMoves } from '../utils/productionTransaction';
-import { saveReceiptDrafts, confirmLegacyReceipt, productionTransitShelf, listReceipts } from '../utils/productionReceipts';
+import { saveReceiptDrafts, confirmLegacyReceipt, productionTransitShelf, listReceipts, receiptChangedEvent } from '../utils/productionReceipts';
 import ProductionReceiptBoard from './production/ProductionReceiptBoard';
 import { type ProductionMove } from '../utils/productionWorkflow';
 import { CREATE_NEW_BUNDLE_VALUE, USE_SOURCE_BUNDLE_VALUE, hasTargetBundleSelection, isCreateNewBundleValue, isUseSourceBundleValue } from '../utils/productionBundles';
@@ -166,6 +166,7 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
   const [handoverContext, setHandoverContext] = useState<StageHandoverContext | null>(null);
   const [handoverGroups, setHandoverGroups] = useState<StageHandoverGroup[]>([]);
   const [stageReceipts, setStageReceipts] = useState<ProductionReceipt[]>([]);
+  const receiptActivity = useMemo(() => stageReceiptActivity(stageReceipts, recordId), [stageReceipts, recordId]);
   const [handoverForms, setHandoverForms] = useState<StageHandoverForm[]>([]);
   const [nextStageTotalsByProduct, setNextStageTotalsByProduct] = useState<Record<string, number>>({});
   const [nextStageSubTotalsByProduct, setNextStageSubTotalsByProduct] = useState<Record<string, number>>({});
@@ -522,9 +523,9 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
 
   useEffect(() => {
     const refresh = () => { if (isReadyToLoad) void fetchTasks(); };
-    window.addEventListener('production-receipts-changed', refresh);
+    window.addEventListener(receiptChangedEvent, refresh);
     window.addEventListener('focus', refresh);
-    return () => { window.removeEventListener('production-receipts-changed', refresh); window.removeEventListener('focus', refresh); };
+    return () => { window.removeEventListener(receiptChangedEvent, refresh); window.removeEventListener('focus', refresh); };
   }, [recordId, isBom, isReadyToLoad]);
 
   const syncOrderQuantity = useCallback(async (nextLines: any[]) => {
@@ -2874,39 +2875,8 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
     }
   };
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'done':
-      case 'completed':
-        return '#10b981';
-      case 'review':
-        return '#f97316';
-      case 'in_progress':
-        return '#3b82f6';
-      case 'todo':
-      case 'pending':
-        return '#ef4444';
-      default:
-        return '#9ca3af';
-    }
-  };
-
-  const getStatusLabel = useCallback((status: string) => {
-    switch (String(status || '').toLowerCase()) {
-      case 'done':
-      case 'completed':
-        return 'تکمیل شده';
-      case 'review':
-        return 'بازبینی';
-      case 'in_progress':
-        return 'در حال انجام';
-      case 'todo':
-      case 'pending':
-        return 'انجام نشده';
-      default:
-        return 'نامشخص';
-    }
-  }, []);
+  const getStageDisplay = (stage: { id: string; status?: string }) =>
+    stageProgressDisplay(stage.status, receiptActivity.get(stage.id));
 
   const getTaskHandoverIssue = useCallback((task: any): string | null => {
     if (!task || task?.type === 'draft') return null;
@@ -2918,12 +2888,12 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
       return 'فرم تحویل این مرحله هنوز توسط هر دو طرف امضا نشده است.';
     }
     const status = String(task?.status || '').toLowerCase();
-    if (['done', 'completed'].includes(status) && forms.length === 0) {
+    if (['done', 'completed'].includes(status) && forms.length === 0 && !receiptActivity.has(task.id)) {
       return 'مرحله تکمیل شده، اما فرم تحویل ثبت نشده است.';
     }
     if (status === 'review') return 'این مرحله نیاز به بازبینی دارد.';
     return null;
-  }, [getHandoverFromTask]);
+  }, [getHandoverFromTask, receiptActivity]);
 
   const taskStatusActions = useMemo(() => ([
     {
@@ -3354,7 +3324,7 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
           {handoverIssue ? <WarningOutlined className="text-amber-500" title={handoverIssue} /> : null}
           {stage?.title || stage?.name || stage?.label || 'مرحله'}
         </div>
-        <div>وضعیت: {stage?.type === 'draft' ? 'پیش‌نویس' : getStatusLabel(stage?.status)}</div>
+        <div>وضعیت: {stage?.type === 'draft' ? 'پیش‌نویس' : getStageDisplay(stage).labels.join(' · ')}</div>
         {stage?.type !== 'draft' ? <div>مسئول: {getAssigneeLabel(stage)}</div> : null}
         {stage?.type !== 'draft' ? <div>مقدار تولیدشده: {toPersianNumber(toNumber(stage?.produced_qty).toLocaleString('en-US'))}</div> : null}
         <div>دستمزد تکی: {toPersianNumber(wage.toLocaleString('en-US'))} تومان</div>
@@ -3786,7 +3756,7 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
                     (() => {
                       const isAssignedToCurrent = isTaskAssignedToCurrentUser(segment);
                       const isHighlightedTask = isAssignedToCurrent;
-                      const segmentColor = getStatusColor(segment.status);
+                      const {color: segmentColor, labels} = getStageDisplay(segment);
                       const handoverIssue = getTaskHandoverIssue(segment);
                       const assigneeName = getAssigneeLabel(segment);
                       return (
@@ -3829,11 +3799,10 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
                           <span className={`mt-0.5 text-white/95 truncate w-full text-center ${compact ? 'text-[8px]' : 'text-[10px]'}`}>
                             {assigneeName}
                           </span>
-                          {!compact ? (
-                            <span className="mt-0.5 text-[9px] text-white/90 truncate w-full text-center">
-                              {getStatusLabel(segment.status)}{segment.due_date ? ` · ${renderDate(segment.due_date)}` : ''}
-                            </span>
-                          ) : null}
+                          {labels.map(label => <span key={label} className="production-stage-status mt-0.5 text-white w-full text-center">
+                            {label}
+                          </span>)}
+                          {!compact && segment.due_date && <span className="text-[9px] text-white/90 truncate w-full text-center">{renderDate(segment.due_date)}</span>}
                         </div>
                       </div>
                       );
@@ -4160,7 +4129,7 @@ const ProductionStagesField: React.FC<ProductionStagesFieldProps> = ({ recordId,
               <div>
                 <div className="text-base font-black text-[#17372a]">اطلاعات فعالیت</div>
                 <div className="mt-1 text-xs text-gray-500">
-                  ترتیب اجرا: {toPersianNumber(handoverTask.sort_order ?? '-')} · وضعیت فعلی: {getStatusLabel(handoverTask.status)}
+                  ترتیب اجرا: {toPersianNumber(handoverTask.sort_order ?? '-')} · وضعیت فعلی: {getStageDisplay(handoverTask).labels.join(' · ')}
                 </div>
                 <div className="mt-1 text-sm font-semibold text-[#1f4534]">
                   تعداد تولید مورد نیاز: {toPersianNumber(String(Math.max(0, toNumber(lines.find((line: any) => String(line.id) === String(handoverContext?.lineId))?.quantity || 0))))}

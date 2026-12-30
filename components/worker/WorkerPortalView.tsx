@@ -1,7 +1,7 @@
 import { useCallback,useEffect,useRef,useState } from 'react';
 import { Alert,Button,Empty,Segmented,Spin } from 'antd';
 import {workerAction,workerDueLabel,workerNumber,type WorkerInbox,type workerReceiptCommand} from '../../utils/workerPortal';
-import WorkerReceipt from './WorkerReceipt';
+import WorkerGroupReceipt from './WorkerGroupReceipt';
 import WorkerTaskWork from './WorkerTaskWork';
 import WorkerHistory, {type WorkHistoryItem,type ReceivedHistoryItem} from './WorkerHistory';
 import {groupWorkerReceipts,type ReceiptGroup} from '../../utils/workerReceiptGroups';
@@ -10,7 +10,6 @@ import WorkerKitSummary from './WorkerKitSummary';
 import WorkerMaterialCases from './WorkerMaterialCases';
 import WorkerCommerce from './WorkerCommerce';
 import WorkerOperations from './WorkerOperations';
-import {workerReceiptCommand as makeReceiptCommand} from '../../utils/workerPortal';
 import type { WorkerTaskContext, WorkerOutputCommand } from '../../utils/workerTask';
 import type {StageSupplyItem,AllocationCommand,ReceiptSupplyGateway} from '../../utils/stageSupply';
 import './worker.css';
@@ -24,7 +23,6 @@ export type WorkerGateway={load:(page:number)=>Promise<WorkerInbox>;submit:(comm
 export default function WorkerPortalView({gateway,onLogout,initialTab='receive'}:{gateway:WorkerGateway;onLogout?:()=>void;initialTab?:string}) {
  const [data,setData]=useState<WorkerInbox|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[success,setSuccess]=useState('');
  const [tab,setTab]=useState(initialTab),[selected,setSelected]=useState<ReceiptGroup|null>(null),[online,setOnline]=useState(navigator.onLine);
- const batchRetry=useRef<{key:string;commands:ReturnType<typeof workerReceiptCommand>[]}|null>(null);
  const [more,setMore]=useState(false);const generation=useRef(0),reading=useRef(false);
  const [selectedTask,setSelectedTask]=useState<string|null>(null);
  const load=useCallback(async(page=0,background=false)=>{
@@ -47,25 +45,15 @@ export default function WorkerPortalView({gateway,onLogout,initialTab='receive'}
  useEffect(()=>{window.scrollTo({top:0,behavior:'auto'});},[selected?.id,selectedTask]);
  useEffect(()=>{document.documentElement.classList.add('worker-portal-mode');return()=>document.documentElement.classList.remove('worker-portal-mode');},[]);
  useEffect(()=>{const update=()=>setOnline(navigator.onLine);window.addEventListener('online',update);window.addEventListener('offline',update);return()=>{window.removeEventListener('online',update);window.removeEventListener('offline',update);};},[]);
- const submit=async(command:ReturnType<typeof workerReceiptCommand>)=>{
-  if(!selected)return;
-  if(batchRetry.current?.key!==command.request_key){
-   const commands=selected.receipts.flatMap(r=>{
-    const amounts=Object.fromEntries(r.lines.map(l=>[l.id,command.quantities[l.id]||0]));
-    if(command.action==='receive'&&!Object.values(amounts).some(v=>v>0))return [];
-    return [makeReceiptCommand(r,amounts,crypto.randomUUID())];
-   });batchRetry.current={key:command.request_key,commands};
-  }
-  if(batchRetry.current.commands.length===1)await gateway.submit(batchRetry.current.commands[0]);
-  else if(gateway.submitBatch)await gateway.submitBatch(batchRetry.current.commands,command.action==='receive'?'receive':'send');
-  else throw new Error('تأیید گروهی در این نسخه در دسترس نیست.');
-  setSelected(null);setSuccess(command.action==='receive'?'دریافت شما ثبت شد.':'تحویل شما ثبت شد؛ منتظر تأیید گیرنده است.');await load();
- };
  const incoming=(data?.receipts||[]).filter(r=>workerAction(r)==='receive'),outgoing=(data?.receipts||[]).filter(r=>workerAction(r)==='send');
  const incomingGroups=groupWorkerReceipts(incoming),outgoingGroups=groupWorkerReceipts(outgoing);
  return <main dir="rtl" className="worker-app">
   <header><div><span className="worker-brand">مهربانو · همراه من</span><h1>{data?.name?`سلام ${data.name}`:'کارهای من'}</h1></div>{onLogout&&<Button onClick={onLogout}>خروج</Button>}</header>
-  {selectedTask?<WorkerTaskWork key={selectedTask} taskId={selectedTask} gateway={gateway} online={online} onBack={()=>{setSelectedTask(null);void load();}} onReceipts={()=>{setSelectedTask(null);setTab('send');void load();}}/>:selected?<WorkerReceipt key={selected.id} receipts={selected.receipts} supplyGateway={gateway.receiptSupply} receipt={{...selected.first,lines:selected.receipts.flatMap(r=>r.lines)}} online={online} canConfirm={data?.can_confirm===true} onSubmit={submit} onClose={()=>{setSelected(null);void load();}}/>:<>
+  {selectedTask?<WorkerTaskWork key={selectedTask} taskId={selectedTask} gateway={gateway} online={online} canConfirm={data?.can_confirm===true}
+    onBack={()=>{setSelectedTask(null);void load();}} onReceipts={()=>{setSelectedTask(null);setTab('send');void load();}}/>
+   :selected?<WorkerGroupReceipt key={selected.id} group={selected} gateway={gateway} online={online} canConfirm={data?.can_confirm===true}
+    onDone={receiving=>{setSelected(null);setSuccess(receiving?'دریافت شما ثبت شد.':'تحویل شما ثبت شد؛ منتظر تأیید گیرنده است.');void load();}}
+    onClose={()=>{setSelected(null);void load();}}/>:<>
    {!online&&<Alert type="warning" showIcon message="به اینترنت وصل نیستید؛ اطلاعات ممکن است قدیمی باشد."/>}
    {success&&<Alert type="success" role="status" showIcon message={success} closable onClose={()=>setSuccess('')}/>}
    {error&&<Alert type="error" showIcon message={error}/>}
@@ -82,6 +70,9 @@ export default function WorkerPortalView({gateway,onLogout,initialTab='receive'}
     {tab==='tasks'?(data?.tasks.length?data.tasks.map(task=><article key={task.id} className="worker-card"><span className="worker-badge">{workerDueLabel(task.due_date)}</span><h2>{task.name}</h2><p>{task.order_name}</p>{task.quantity!=null&&<p>تعداد این کار: {workerNumber(task.quantity)}</p>}<p>{task.on_hold?'تولید متوقف است':task.status==='in_progress'?'در حال انجام':task.status==='review'?'منتظر بازبینی':['done','completed'].includes(task.status)?'فعالیت تکمیل‌شده؛ وضعیت تحویل را بررسی کنید.':task.order_id?'وضعیت انجام و تحویل را بررسی کنید.':'در نوبت انجام'}</p>{task.order_id&&<Button block size="large" type="primary" disabled={!online||busy||!!error} onClick={()=>setSelectedTask(task.id)}>انجام کار و تحویل بعدی</Button>}</article>):<Empty description="کاری به شما سپرده نشده است."/>):
      (tab==='receive'?incomingGroups:outgoingGroups).length?(tab==='receive'?incomingGroups:outgoingGroups).map(group=><article key={group.id} className="worker-card"><span className="worker-badge">رسید {group.receipts.map(r=>workerNumber(r.number)).join('، ')}</span><h2>{group.first.order_name}</h2><p>شماره سفارش تولید: {group.first.order_code||'ثبت نشده'}</p><p>{group.first.stage_name}</p><p>{tab==='receive'?`از ${group.first.sender_name}`:`برای ${group.first.receiver_name}`}</p><WorkerKitSummary receipts={group.receipts} amount={tab==='receive'?'pending':'sent'}/><Button type="primary" block size="large" disabled={!online||busy||!!error} onClick={()=>{setSuccess('');setSelected(group);}}>مشاهدهٔ رسید و {tab==='receive'?'دریافت':'تحویل'}</Button></article>):<Empty description={tab==='receive'?'دریافتی در انتظار شما نیست.':'تحویلی در انتظار تأیید شما نیست.'}/>}
     {data&&!error&&tab==='receive'&&!incoming.length&&<p>رسیدهای تأییدشده در «سوابق دریافت» هستند. رسید تازه پس از تأیید ارسال توسط تحویل‌دهنده اینجا می‌آید.</p>}
+    {data&&!error&&!busy&&!data.tasks.length&&!incoming.length&&!outgoing.length&&
+      <Alert type="info" showIcon message={`کاری برای حساب «${data.name}» در انتظار نیست.`}
+        description="اگر منتظر تحویل هستید، نام حساب بالای صفحه را با نام گیرنده روی رسید و مسئول مرحله مقایسه کنید. هر حساب فقط رسیدهای خودش یا نقش خودش را می‌بیند."/>}
    </div></Spin>
    {more&&<Button block loading={busy} onClick={()=>void load((data?.page||0)+1)}>نمایش موارد بیشتر</Button>}
    </>}

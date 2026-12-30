@@ -10,6 +10,9 @@ import StageMaterialSupply from '../production/StageMaterialSupply';
 import WorkerMaterialCases from './WorkerMaterialCases';
 import { OutputWarnings, TaskIdentity } from './WorkerTaskReadiness';
 import { WorkerOrderMaterials, WorkerShippedOutputs } from './WorkerOrderSections';
+import type { ReceiptGroup } from '../../utils/workerReceiptGroups';
+import WorkerGroupReceipt from './WorkerGroupReceipt';
+import WorkerTaskIncoming from './WorkerTaskIncoming';
 
 const CompleteProductionVariant = lazy(() => import('../production/CompleteProductionVariant'));
 
@@ -23,31 +26,42 @@ function TaskMaterialCases({taskId,online}:{taskId:string;online:boolean}) {
  </details>;
 }
 
-export default function WorkerTaskWork({ taskId, gateway, online, onBack, onReceipts }: {
- taskId:string; gateway:WorkerGateway; online:boolean; onBack:()=>void; onReceipts:()=>void;
+export default function WorkerTaskWork({ taskId, gateway, online, canConfirm, onBack, onReceipts }: {
+ taskId:string; gateway:WorkerGateway; online:boolean; canConfirm:boolean; onBack:()=>void; onReceipts:()=>void;
 }) {
  const [context,setContext]=useState<WorkerTaskContext|null>(null);
+ const [receiving,setReceiving]=useState<ReceiptGroup|null>(null);
  const [amounts,setAmounts]=useState<Record<string,number>>({}),[bundles,setBundles]=useState<Record<string,string>>({});
  const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[success,setSuccess]=useState('');
  const [supplyRefresh,setSupplyRefresh]=useState(0);
  const [uncertain,setUncertain]=useState(false),[completing,setCompleting]=useState(false);
  const [error,setError]=useWorkerError(uncertain?'نتیجهٔ ثبت مشخص نیست. همین درخواست را دوباره بفرستید یا کار را تازه‌سازی کنید. ثبت تکراری نمی‌شود.':undefined);
  const inFlight=useRef(false),generation=useRef(0),request=useRef<{signature:string;key:string}|null>(null);
- async function load(afterSubmit=false) {
+ async function load(reason:'refresh'|'submitted'|'received'='refresh') {
   const current=++generation.current;setLoading(true);setError('');
   try {
    const next=await gateway.loadTask(taskId);if(current!==generation.current)return;
-   setContext(next);setAmounts({});setUncertain(false);request.current=null;
+   setContext(next);setUncertain(false);request.current=null;
+   const preserve=reason==='received';
+   const rows=workerTaskOutputs(next).rows;
+   setAmounts(previous=>preserve?Object.fromEntries(rows.filter(row=>row.remaining>0&&previous[row.key]>0)
+     .map(row=>[row.key,previous[row.key]])):{});
    const initial:Record<string,string>={};
-   for(const row of workerTaskOutputs(next).rows){const choices=next.bundles.filter(b=>b.product_id===row.productId);if(choices.length===1)initial[row.key]=choices[0].id;}
+   for(const row of rows){
+    const choices=next.bundles.filter(b=>b.product_id===row.productId);
+    if(preserve&&bundles[row.key]){
+     if(choices.some(b=>b.id===bundles[row.key])) initial[row.key]=bundles[row.key];
+    }else if(choices.length===1)initial[row.key]=choices[0].id;
+   }
    setBundles(initial);
   } catch(e){if(current===generation.current){
-   if(afterSubmit)setContext(null);
+   if(reason!=='refresh')setContext(null);
    setError(operationError(e,'خواندن کار').message);
   }}
   finally{if(current===generation.current)setLoading(false);}
  }
  useEffect(()=>{void load();return()=>{generation.current++;};},[taskId,gateway]);
+ useEffect(()=>{window.scrollTo({top:0,behavior:'auto'});},[receiving]);
  const plan=context?workerTaskOutputs(context):{rows:[],final:[]};
  const progress=workerOutputProgress(plan.rows,context?.quantity||0);
  const disabled=busy||loading||!online||!context?.canSubmit||uncertain;
@@ -67,17 +81,23 @@ export default function WorkerTaskWork({ taskId, gateway, online, onBack, onRece
    const result=await gateway.submitOutput(command);
    setAmounts({});
    setSuccess(`کار و تحویل ثبت شد. ${result.receipts.map(r=>`رسید ${workerNumber(r.number)} برای ${r.stage}`).join('؛ ')} در انتظار تأیید نفر بعد است.`);
-   await load(true);window.scrollTo({top:0,behavior:'auto'});
+   await load('submitted');window.scrollTo({top:0,behavior:'auto'});
   }catch(e){const failure=operationError(e);setError(failure.message);setUncertain(workerSubmissionUncertain(failure));}
   finally{inFlight.current=false;setBusy(false);}
  }
- return <section className="worker-receipt" aria-label="انجام کار و تحویل بعدی">
+ return <>
+  {receiving&&<WorkerGroupReceipt key={receiving.id} group={receiving} gateway={gateway} online={online}
+   canConfirm={canConfirm} backLabel="بازگشت به همین کار" onClose={()=>setReceiving(null)}
+   onDone={()=>{setReceiving(null);setSuccess('دریافت شما ثبت شد.');void load('received');}}/>}
+  <section hidden={!!receiving} className="worker-receipt" aria-label="انجام کار و تحویل بعدی">
   <div className="worker-task-toolbar"><Button disabled={busy} onClick={onBack}>بازگشت به کارهای من</Button><Button aria-label="تازه‌سازی کار" disabled={busy||!online} loading={loading} onClick={()=>{setSupplyRefresh(value=>value+1);void load();}}>تازه‌سازی کار</Button></div>
   {error}
   {success&&<Alert type="success" role="status" showIcon message={success}/>}
   {!online&&<Alert type="warning" message="برای ثبت کار به اینترنت وصل شوید."/>}
   <Spin spinning={loading}>{context&&<>
    <TaskIdentity context={context}/>
+   <WorkerTaskIncoming context={context} canConfirm={canConfirm} disabled={disabled}
+    onOpen={group=>{setSuccess('');setReceiving(group);}}/>
    {!context.orderComplete&&<OutputWarnings pending={pending}/>}
    <div className="worker-summary"><strong>تعداد موردنیاز این کار: {workerNumber(context.quantity)} محصول</strong>
     {!!plan.rows.length&&<><p>مجموعهٔ کامل ارسال‌شده: {workerNumber(progress.sentProducts)} از {workerNumber(context.quantity)}</p><p>مجموعهٔ تأییدشده توسط نفر بعد: {workerNumber(progress.acceptedProducts)} از {workerNumber(context.quantity)}</p></>}
@@ -122,5 +142,6 @@ export default function WorkerTaskWork({ taskId, gateway, online, onBack, onRece
    <TaskMaterialCases key={taskId} taskId={taskId} online={online}/>
   </>}</Spin>
   {completing&&context&&<Suspense fallback={<Spin/>}><CompleteProductionVariant orderId={context.orderId} onClose={()=>setCompleting(false)} onCompleted={()=>{setSuccess('محصول خروجی ثبت شد و سفارش تکمیل شد.');void load();}}/></Suspense>}
- </section>;
+  </section>
+ </>;
 }

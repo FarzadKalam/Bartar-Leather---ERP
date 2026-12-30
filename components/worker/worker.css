@@ -33,6 +33,12 @@ html.worker-portal-mode,html.worker-portal-mode body,html.worker-portal-mode #ro
 .worker-section .ant-btn{max-width:100%;white-space:normal;height:auto;min-height:44px;margin-inline:0}
 .worker-section details{padding:10px;background:#f3f8f6;border-radius:10px;margin-block:8px}
 .worker-pending{margin-block:22px}
+.worker-incoming{margin-block:16px;padding:12px 14px;background:#fff8e9;border:1px solid #e6c38a;border-radius:14px}
+.worker-app .worker-incoming h2{margin:0;color:#79430b;font-size:17px}
+.worker-incoming p{font-size:14px}
+.worker-incoming article{padding-block:12px;border-top:1px solid #ebd9bd}
+.worker-incoming article:last-child{padding-bottom:0}
+.worker-app .worker-receipt[hidden]{display:none}
 .worker-app .worker-pending h2{border-inline-start:4px solid #347557;padding-inline-start:10px}
 /* The desktop app locks html, body and #root. Companion pages scroll inside this viewport. */
 .companion-operation{

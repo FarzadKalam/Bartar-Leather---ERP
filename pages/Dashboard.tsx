@@ -18,6 +18,8 @@ import { MODULES } from '../moduleRegistry';
 import { toPersianNumber, formatPersianPrice } from '../utils/persianNumberFormatter';
 import { DASHBOARD_PERMISSION_KEY } from '../utils/permissions';
 import { normalizeStoragePublicUrl } from '../utils/storageUrls';
+import { stageProgressDisplay, stageReceiptActivity } from '../utils/productionStageDisplay';
+import { listReceipts, receiptChangedEvent } from '../utils/productionReceipts';
 import DateObject from 'react-date-object';
 import persian from 'react-date-object/calendars/persian';
 import persian_fa from 'react-date-object/locales/persian_fa';
@@ -79,6 +81,8 @@ const Dashboard: React.FC = () => {
   const [productionStatusFilter, setProductionStatusFilter] = useState<string[]>([]);
   const [productionWorkflowLoading, setProductionWorkflowLoading] = useState(false);
   const [productionWorkflowGroups, setProductionWorkflowGroups] = useState<ProductionWorkflowGroup[]>([]);
+  const [stageActivity, setStageActivity] = useState<ReturnType<typeof stageReceiptActivity>>(new Map());
+  const workflowRequest = useRef(0);
   const stageClickTimerRef = useRef<number | null>(null);
 
   useEffect(() => () => {
@@ -179,12 +183,14 @@ const Dashboard: React.FC = () => {
   };
 
   const fetchProductionWorkflowWidget = async () => {
+    const request = ++workflowRequest.current;
     setProductionWorkflowLoading(true);
     try {
       const { data, error } = await supabase.rpc('get_dashboard_production_workflow', {
         p_include_all: showAllProductionLines,
         p_statuses: productionStatusFilter.length ? productionStatusFilter : null,
       });
+      if (request !== workflowRequest.current) return;
       if (error) throw error;
       const grouped = new Map<string, ProductionWorkflowGroup>();
       (data || []).forEach((row: any) => {
@@ -218,12 +224,26 @@ const Dashboard: React.FC = () => {
         });
         grouped.set(groupId, current);
       });
-      setProductionWorkflowGroups(Array.from(grouped.values()));
+      const groups = Array.from(grouped.values());
+      setProductionWorkflowGroups(groups);
+      // Keep the widget usable while one permission-scoped read resolves all running orders.
+      const active = new Set(groups.flatMap(group => group.orders)
+        .filter(order => order.id && ['in_progress', 'in_production'].includes(order.status))
+        .map(order => order.id));
+      setStageActivity(new Map());
+      if (active.size) {
+        void listReceipts([...active]).then(receipts => {
+          if (request === workflowRequest.current) setStageActivity(stageReceiptActivity(receipts, active));
+        }).catch(() => {
+          if (request === workflowRequest.current) setStageActivity(new Map());
+        });
+      }
     } catch (error) {
+      if (request !== workflowRequest.current) return;
       console.error('Error fetching production workflow dashboard widget', error);
       setProductionWorkflowGroups([]);
     } finally {
-      setProductionWorkflowLoading(false);
+      if (request === workflowRequest.current) setProductionWorkflowLoading(false);
     }
   };
 
@@ -377,7 +397,13 @@ const Dashboard: React.FC = () => {
 
   useEffect(() => {
     if (!canShowWidget('production_lines')) return;
-    void fetchProductionWorkflowWidget();
+    const refresh = () => { void fetchProductionWorkflowWidget(); };
+    refresh();
+    window.addEventListener(receiptChangedEvent, refresh);
+    return () => {
+      workflowRequest.current++;
+      window.removeEventListener(receiptChangedEvent, refresh);
+    };
   }, [showAllProductionLines, canViewAllProductionLines, productionStatusFilter, widgetPermissions.production_lines]);
 
   // Helper functions
@@ -840,14 +866,16 @@ const Dashboard: React.FC = () => {
                             <Tag color={getStatusColor(order.status)}>{getStatusLabel(order.status)}</Tag>
                           </div>
                           <div className="flex min-h-20 rounded-lg overflow-hidden border border-gray-100 bg-gray-50">
-                            {order.stages.map((stage, index) => (
+                            {order.stages.map((stage, index) => {
+                              const display = stageProgressDisplay(stage.status, stageActivity.get(stage.id));
+                              return (
                               <div
                                 key={stage.id}
                                 role="button"
                                 tabIndex={0}
                                 title="کلیک: جزئیات مرحله · دابل‌کلیک: فرم‌های تحویل"
                                 className={`relative flex-1 min-w-28 px-3 py-2 text-center text-white cursor-pointer hover:brightness-110 focus:outline-none focus:ring-2 focus:ring-white/90 ${index ? 'border-r border-white/30' : ''}`}
-                                style={{ backgroundColor: getStatusColor(stage.status) === 'green' ? '#10b981' : getStatusColor(stage.status) === 'blue' ? '#3b82f6' : getStatusColor(stage.status) === 'orange' ? '#f97316' : getStatusColor(stage.status) === 'red' ? '#ef4444' : '#9ca3af' }}
+                                style={{ backgroundColor: display.color }}
                                 onClick={(event) => {
                                   event.stopPropagation();
                                   if (stageClickTimerRef.current !== null) window.clearTimeout(stageClickTimerRef.current);
@@ -877,11 +905,11 @@ const Dashboard: React.FC = () => {
                                 />
                                 <div className="font-bold text-xs truncate mt-7">{stage.name}</div>
                                 <div className="text-[10px] truncate opacity-95">{stage.assigneeName}</div>
-                                <div className="text-[9px] truncate opacity-90 mt-0.5">
-                                  {getStatusLabel(stage.status)}{stage.dueDate ? ` · ${formatPersianDate(stage.dueDate, 'YYYY/MM/DD HH:mm')}` : ''}
-                                </div>
+                                {display.labels.map(label => <div key={label} className="text-[11px] font-semibold mt-0.5">{label}</div>)}
+                                {stage.dueDate && <div className="text-[9px] opacity-90">{formatPersianDate(stage.dueDate, 'YYYY/MM/DD HH:mm')}</div>}
                               </div>
-                            ))}
+                              );
+                            })}
                           </div>
                         </button>
                       ))}

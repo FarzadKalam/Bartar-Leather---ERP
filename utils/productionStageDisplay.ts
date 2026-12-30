@@ -1,6 +1,50 @@
 import type { ProductionReceipt } from './productionReceiptModel';
 import { receiptTotals } from './productionReceiptModel';
 
+type StageActivity = { incoming: number; outgoing: number };
+
+/** One receipt can contain several materials. Count it once on each side, independently. */
+export function stageReceiptActivity(receipts: ProductionReceipt[], orderId?: string | ReadonlySet<string>) {
+  const byTask = new Map<string, StageActivity>();
+  const counted = new Set<string>();
+  if (!orderId) return byTask;
+  function add(taskId: string | null | undefined, side: keyof StageActivity, pending: boolean) {
+    if (!taskId) return;
+    const activity = byTask.get(taskId) ?? { incoming: 0, outgoing: 0 };
+    if (pending) activity[side]++;
+    byTask.set(taskId, activity);
+  }
+  for (const receipt of receipts) {
+    const included = typeof orderId === 'string' ? receipt.order_id === orderId : orderId.has(receipt.order_id);
+    if (!included || receipt.returned_at || counted.has(receipt.id)) continue;
+    const pending = receipt.status === 'sent' || receipt.status === 'partial';
+    if (!pending && receipt.status !== 'received') continue;
+    counted.add(receipt.id);
+    add(receipt.destination_task_id, 'incoming', pending);
+    add(receipt.source_task_id, 'outgoing', pending);
+  }
+  return byTask;
+}
+
+/** Display pending handovers without changing task status or assuming every output was sent. */
+export function stageProgressDisplay(status: string | undefined, activity?: StageActivity) {
+  const state = String(status || '').toLowerCase();
+  const waiting: string[] = [];
+  if (activity?.incoming) waiting.push(`${activity.incoming.toLocaleString('fa-IR')} رسید منتظر دریافت`);
+  if (activity?.outgoing) waiting.push(`${activity.outgoing.toLocaleString('fa-IR')} رسید منتظر تأیید گیرنده`);
+  if (state === 'canceled' || state === 'cancelled') return { color: '#9ca3af', labels: ['لغوشده'] };
+  if (state === 'review') return { color: '#f97316', labels: ['بازبینی', ...waiting] };
+  if (waiting.length) return { color: activity?.incoming ? '#a65b06' : '#7044a8', labels: waiting };
+  switch (state) {
+    case 'completed':
+    case 'done': return { color: '#10b981', labels: ['تکمیل شده'] };
+    case 'in_progress': return { color: '#3b82f6', labels: ['در حال انجام'] };
+    case 'pending':
+    case 'todo': return { color: '#ef4444', labels: ['انجام نشده'] };
+    default: return { color: '#9ca3af', labels: ['نامشخص'] };
+  }
+}
+
 /** Keep the receipt-derived state when refreshing the editable task document. */
 export function taskWithProductionProgress<T extends { id: string; status?: string }>(task: T, progress: { id: string; status: string }[]): T {
   const state = progress.find(row => row.id === task.id);
@@ -19,6 +63,7 @@ export function stageReceiptDisplayRows(receipts: ProductionReceipt[], taskId: s
     receiverStage: tasks.find(task => task.id === receipt.destination_task_id)?.name || receipt.stage_name,
     giverConfirmed: ['sent', 'partial', 'received'].includes(receipt.status),
     receiverConfirmed: receipt.status === 'received',
+    receiverPartial: receipt.status === 'partial',
     createdAt: receipt.events[0]?.at || null,
     updatedAt: receipt.events[receipt.events.length - 1]?.at || null,
     totalsByUnit: receiptTotals(receipt.lines).map(row => ({unit: row.unit, quantity: row.sent})),

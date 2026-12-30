@@ -29,7 +29,16 @@ const assert=require('node:assert/strict');
   await portal.getByText('کار و تحویل ثبت شد.',{exact:false}).waitFor();assert.equal(firstKey,retryKey);
   await portal.getByText('مجموعهٔ کامل ارسال‌شده: ۷ از ۷',{exact:true}).waitFor();
   await actor('مسئول لویس');await receive('۱');await work();await fill();await send();
-  await actor('مسئول بسته‌بندی');await receive('۲');await receive('۱');await work();
+  await actor('مسئول بسته‌بندی');await work();
+  const incoming=portal.locator('.worker-incoming');
+  for(const count of [2,1]){
+    await incoming.getByRole('heading',{name:count===2?'۲ رسید در انتظار دریافت شما':'۱ رسید در انتظار دریافت شما'}).waitFor();
+    assert.equal(await incoming.locator('article').count(),count);
+    await incoming.getByRole('button',{name:'مشاهده و تأیید دریافت',exact:true}).first().click();
+    await portal.getByRole('button',{name:'کامل تحویل گرفتم',exact:true}).click();
+    await portal.getByText('دریافت شما ثبت شد.',{exact:true}).waitFor();
+  }
+  await incoming.waitFor({state:'detached'});
   await portal.getByRole('button',{name:'ثبت محصول خروجی و تکمیل تولید',exact:true}).click();
   const dialog=page.getByRole('dialog');const shelf=dialog.getByRole('combobox',{name:'قفسه محصول تولیدشده'});
   await shelf.press('ArrowDown');await page.locator('.ant-select-dropdown:visible').getByText('انبار اصلی',{exact:true}).click();

@@ -11,7 +11,7 @@ import {remainingReceipt,workerAction,workerNumber,workerReceiptCommand,workerSu
 import WorkerKitSummary from './WorkerKitSummary';
 import {receiptKitSummary} from '../../utils/workerReceiptGroups';
 
-export default function WorkerReceipt({receipt,receipts=[receipt],supplyGateway,online,canConfirm,onSubmit,onClose}:{receipt:ProductionReceipt;receipts?:ProductionReceipt[];supplyGateway?:ReceiptSupplyGateway;online:boolean;canConfirm:boolean;onSubmit:(command:ReturnType<typeof workerReceiptCommand>)=>Promise<void>;onClose:()=>void}) {
+export default function WorkerReceipt({receipt,receipts=[receipt],supplyGateway,online,canConfirm,onSubmit,onClose,backLabel='بازگشت به کارهای من'}:{receipt:ProductionReceipt;receipts?:ProductionReceipt[];supplyGateway?:ReceiptSupplyGateway;online:boolean;canConfirm:boolean;onSubmit:(command:ReturnType<typeof workerReceiptCommand>)=>Promise<void>;onClose:()=>void;backLabel?:string}) {
  const remaining=remainingReceipt(receipt);
  const [discrepancy,setDiscrepancy]=useState(false),[amounts,setAmounts]=useState(remaining);
  const [busy,setBusy]=useState(false),[uncertain,setUncertain]=useState(false);
@@ -36,7 +36,7 @@ export default function WorkerReceipt({receipt,receipts=[receipt],supplyGateway,
   try{await onSubmit(command);}catch(e){const failure=operationError(e);setError(failure.message);const unknown=workerSubmissionUncertain(failure);setUncertain(unknown);if(!unknown)setRefreshKey(n=>n+1);}finally{lock.current=false;setBusy(false);}
  }
  return <section className="worker-receipt" aria-label="رسید تحویل">
-  <Button onClick={onClose} disabled={busy}>بازگشت به کارهای من</Button>
+  <Button onClick={onClose} disabled={busy}>{backLabel}</Button>
   <h2>{receiving?'دریافت کالا':'تحویل کالا'} · رسید {receipts.map(r=>workerNumber(r.number)).join('، ')}</h2>
   <p>{receipt.order_name}</p>
   <p>شماره سفارش تولید: {receipt.order_code||'ثبت نشده'}</p>

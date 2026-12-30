@@ -1,3 +1,10 @@
+.production-stage-strip .production-stage-status {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  line-height: 1.6;
+  font-weight: 600;
+}
 @media (max-width: 600px) {
   .production-stage-strip {
     display: grid !important;

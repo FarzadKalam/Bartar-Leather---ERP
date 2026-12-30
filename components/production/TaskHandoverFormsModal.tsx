@@ -57,6 +57,7 @@ export type StageHandoverFormListRow = {
   updatedAt?: string | null;
   giverConfirmed?: boolean;
   receiverConfirmed?: boolean;
+  receiverPartial?: boolean;
   totalsByUnit?: { unit: string; quantity: number }[];
   totalsByProduct?: Record<string, number>;
   totalsSubByProduct?: Record<string, number>;
@@ -159,10 +160,14 @@ const TaskHandoverFormsModal: React.FC<TaskHandoverFormsModalProps> = ({
   onOpenReceipt,
   activityDetailsHref = null,
 }) => {
+  const pendingReceipts = (forms || []).filter(form =>
+    form.receiptId && form.direction === 'incoming' && form.giverConfirmed && !form.receiverConfirmed);
   const summaryTabs = useMemo<SummaryTab[]>(() => {
     const grouped = new Map<string, SummaryTab>();
 
-    (forms || []).filter(form => handoverFormState(form).received).forEach((form) => {
+    // Modern receipts report units and piece counts in the receipt board. They have
+    // no legacy product map, so rendering them here would create empty inventory tabs.
+    (forms || []).filter(form => !form.receiptId && handoverFormState(form).received).forEach((form) => {
       const isIncoming = form.direction === 'incoming';
       const stageLabel = isIncoming
         ? String(form.giverStage || 'مرحله قبلی')
@@ -606,6 +611,18 @@ const TaskHandoverFormsModal: React.FC<TaskHandoverFormsModalProps> = ({
           </div>
         ) : null}
 
+        {pendingReceipts.length > 0 && onOpenReceipt && (
+          <section className="rounded-xl border border-amber-300 bg-amber-50 p-3" aria-label="رسیدهای منتظر دریافت">
+            <strong>{toPersianNumber(pendingReceipts.length)} رسید منتظر دریافت در {taskName}</strong>
+            <p className="my-2 text-sm">فقط مقدار تأییدشده وارد موجودی این مرحله می‌شود. برای بررسی مقدار، رسید را باز کنید.</p>
+            <div className="flex flex-wrap gap-2">
+              {pendingReceipts.map(form => <Button key={form.id} onClick={()=>onOpenReceipt(form.receiptId!)}>
+                {form.title} · {form.giverStage || form.giverName}{form.receiverPartial ? ' · دریافت ناقص' : ''}
+              </Button>)}
+            </div>
+          </section>
+        )}
+
         {stageActivityPanel ? (
           <section className="rounded-2xl border border-[#c9b29a] bg-white p-3 sm:p-4 shadow-sm">
             {stageActivityPanel}
@@ -812,14 +829,18 @@ const TaskHandoverFormsModal: React.FC<TaskHandoverFormsModalProps> = ({
                   key: 'giverConfirmed',
                   width: 130,
                   render: (_: any, record: StageHandoverFormListRow) =>
-                    record.giverConfirmed ? <Tag color="green">تایید شده</Tag> : <Tag color="orange">{record.persisted ? "در انتظار امضای سابقه" : "پیش‌نویس؛ ارسال نشده"}</Tag>,
+                    record.giverConfirmed ? <Tag color="green">تایید شده</Tag> : <Tag color="orange">{record.receiptId ? "منتظر تأیید ارسال" : record.persisted ? "در انتظار امضای سابقه" : "پیش‌نویس؛ ارسال نشده"}</Tag>,
                 },
                 {
                   title: 'تحویل‌گیرنده',
                   key: 'receiverConfirmed',
                   width: 130,
                   render: (_: any, record: StageHandoverFormListRow) =>
-                    record.receiverConfirmed ? <Tag color="green">تایید شده</Tag> : <Tag color="orange">{record.persisted ? "در انتظار امضای سابقه" : "پیش‌نویس؛ ارسال نشده"}</Tag>,
+                    record.receiverConfirmed ? <Tag color="green">تایید شده</Tag> : <Tag color="orange">{
+                      record.receiptId
+                        ? record.receiverPartial ? "دریافت ناقص، مانده باز است" : record.giverConfirmed ? "منتظر تأیید دریافت" : "هنوز ارسال نشده"
+                        : record.persisted ? "در انتظار امضای سابقه" : "پیش‌نویس؛ ارسال نشده"
+                    }</Tag>,
                 },
                 {
                   title: 'آخرین بروزرسانی',
