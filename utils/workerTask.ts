@@ -35,7 +35,7 @@ export function workerTaskOutputs(context:WorkerTaskContext) {
   // A duplicate group must never silently choose the first matching product.
   groups.set(key,groups.has(key)?null:material);
  }
- const receipts=context.receipts.filter(r=>r.source_task_id===context.task.id&&r.status!=='cancelled'&&!r.returned_at);
+ const receipts=context.receipts.filter(r=>r.order_id===context.orderId&&r.source_task_id===context.task.id&&r.status!=='cancelled'&&!r.returned_at);
  for(const {route,destination} of paths.outgoing) {
   const patternConfig=route.cuttingConsumption;
   const defaultGroup=routeGroupKey(patternConfig?route.bomGroup:route.material,!!patternConfig);

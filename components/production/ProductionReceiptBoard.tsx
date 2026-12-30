@@ -1,6 +1,6 @@
 import ReceiptBatchActions from './ReceiptBatchActions';
 import StageSupplyApproval from './StageSupplyApproval';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
 import { Alert, Button, Card, Empty, Input, InputNumber, Modal, Space, Tag } from 'antd';
 import { listReceipts, receiptAction, receiptChangedEvent, receiptError } from '../../utils/productionReceipts';
 import { pendingReceiptAmount, receiptTotals, validateReceiptAmounts, type ProductionReceipt } from '../../utils/productionReceiptModel';
@@ -8,7 +8,10 @@ import { pendingReceiptAmount, receiptTotals, validateReceiptAmounts, type Produ
 const labels = { draft: 'پیش‌نویس؛ بدون اثر بر موجودی', sent: 'در انتظار دریافت', partial: 'دریافت ناقص؛ مانده باز است', received: 'دریافت کامل', cancelled: 'لغوشده' };
 const formatter = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 6 });
 const number = (n: number) => formatter.format(Number(n));
-export default function ProductionReceiptBoard({ orderIds, onChanged, taskId, direction }: { orderIds: string[]; onChanged?: () => void; taskId?:string; direction?:'incoming'|'outgoing' }) {
+export default function ProductionReceiptBoard({ orderIds, onChanged, taskId, direction, refreshRef }: {
+  orderIds: string[]; onChanged?: () => void; taskId?:string; direction?:'incoming'|'outgoing';
+  refreshRef?: Ref<() => Promise<void>>;
+}) {
   const key = [...new Set(orderIds)].sort().join(',');
   const [receipts, setReceipts] = useState<ProductionReceipt[]>([]), [error, setError] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null), [loading, setLoading] = useState(false);
@@ -32,6 +35,7 @@ export default function ProductionReceiptBoard({ orderIds, onChanged, taskId, di
       if (current === generation.current) setRefreshing(false);
     }
   }, [key,taskId,direction]);
+  useImperativeHandle(refreshRef, () => refresh, [refresh]);
   useEffect(() => {
     setReceipts([]); setSelectedId(null); setError(''); setSuccess('');
     void refresh();

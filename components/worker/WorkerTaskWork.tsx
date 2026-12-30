@@ -8,7 +8,8 @@ import { workerOutputCommand, workerOutputProgress, workerTaskOutputs, type Work
 import type { WorkerGateway } from './WorkerPortalView';
 import StageMaterialSupply from '../production/StageMaterialSupply';
 import WorkerMaterialCases from './WorkerMaterialCases';
-import { OutputWarnings, SupplyWarnings, TaskIdentity } from './WorkerTaskReadiness';
+import { OutputWarnings, TaskIdentity } from './WorkerTaskReadiness';
+import { WorkerOrderMaterials, WorkerShippedOutputs } from './WorkerOrderSections';
 
 const CompleteProductionVariant = lazy(() => import('../production/CompleteProductionVariant'));
 
@@ -32,7 +33,7 @@ export default function WorkerTaskWork({ taskId, gateway, online, onBack, onRece
  const [uncertain,setUncertain]=useState(false),[completing,setCompleting]=useState(false);
  const [error,setError]=useWorkerError(uncertain?'نتیجهٔ ثبت مشخص نیست. همین درخواست را دوباره بفرستید یا کار را تازه‌سازی کنید. ثبت تکراری نمی‌شود.':undefined);
  const inFlight=useRef(false),generation=useRef(0),request=useRef<{signature:string;key:string}|null>(null);
- async function load() {
+ async function load(afterSubmit=false) {
   const current=++generation.current;setLoading(true);setError('');
   try {
    const next=await gateway.loadTask(taskId);if(current!==generation.current)return;
@@ -40,7 +41,10 @@ export default function WorkerTaskWork({ taskId, gateway, online, onBack, onRece
    const initial:Record<string,string>={};
    for(const row of workerTaskOutputs(next).rows){const choices=next.bundles.filter(b=>b.product_id===row.productId);if(choices.length===1)initial[row.key]=choices[0].id;}
    setBundles(initial);
-  } catch(e){if(current===generation.current)setError(operationError(e,'خواندن کار').message);}
+  } catch(e){if(current===generation.current){
+   if(afterSubmit)setContext(null);
+   setError(operationError(e,'خواندن کار').message);
+  }}
   finally{if(current===generation.current)setLoading(false);}
  }
  useEffect(()=>{void load();return()=>{generation.current++;};},[taskId,gateway]);
@@ -48,7 +52,9 @@ export default function WorkerTaskWork({ taskId, gateway, online, onBack, onRece
  const progress=workerOutputProgress(plan.rows,context?.quantity||0);
  const disabled=busy||loading||!online||!context?.canSubmit||uncertain;
  const pending=plan.rows.filter(row=>row.remaining>0||!Number.isFinite(row.planned)||row.planned<=0);
+ const drafted=plan.rows.filter(row=>row.drafted>0);
  const canFillAll=pending.length>0&&pending.every(row=>!row.issue);
+ const submitLabel=uncertain?'تلاش دوباره برای همین ثبت':'انجام شد و تحویل دادم';
  async function submit() {
   if(!context||inFlight.current||!online)return;
   setError('');setSuccess('');
@@ -59,13 +65,14 @@ export default function WorkerTaskWork({ taskId, gateway, online, onBack, onRece
   inFlight.current=true;setBusy(true);
   try{
    const result=await gateway.submitOutput(command);
+   setAmounts({});
    setSuccess(`کار و تحویل ثبت شد. ${result.receipts.map(r=>`رسید ${workerNumber(r.number)} برای ${r.stage}`).join('؛ ')} در انتظار تأیید نفر بعد است.`);
-   await load();window.scrollTo({top:0,behavior:'auto'});
+   await load(true);window.scrollTo({top:0,behavior:'auto'});
   }catch(e){const failure=operationError(e);setError(failure.message);setUncertain(workerSubmissionUncertain(failure));}
   finally{inFlight.current=false;setBusy(false);}
  }
  return <section className="worker-receipt" aria-label="انجام کار و تحویل بعدی">
-  <div className="worker-task-toolbar"><Button disabled={busy} onClick={onBack}>بازگشت به کارهای من</Button><Button disabled={busy||!online} loading={loading} onClick={()=>{setSupplyRefresh(value=>value+1);void load();}}>تازه‌سازی کار</Button></div>
+  <div className="worker-task-toolbar"><Button disabled={busy} onClick={onBack}>بازگشت به کارهای من</Button><Button aria-label="تازه‌سازی کار" disabled={busy||!online} loading={loading} onClick={()=>{setSupplyRefresh(value=>value+1);void load();}}>تازه‌سازی کار</Button></div>
   {error}
   {success&&<Alert type="success" role="status" showIcon message={success}/>}
   {!online&&<Alert type="warning" message="برای ثبت کار به اینترنت وصل شوید."/>}
@@ -78,17 +85,24 @@ export default function WorkerTaskWork({ taskId, gateway, online, onBack, onRece
    {context.onHold&&<Alert type="warning" message="تولید متوقف است؛ فعلاً تحویل تازه ثبت نمی‌شود."/>}
    {context.orderComplete&&<Alert type="success" message="این سفارش بسته شده است؛ خروجی تازه ثبت نمی‌شود."/>}
    {gateway.loadSupply&&gateway.allocateSupply&&<StageMaterialSupply refreshVersion={supplyRefresh} taskId={taskId} load={gateway.loadSupply} allocate={gateway.allocateSupply} online={online} canAllocate={context.canSubmit} disabled={busy||loading||!!context.onHold||!!context.orderComplete} onChanged={()=>void load()}
-    renderSummary={items=>!context.orderComplete&&<SupplyWarnings items={items} rows={pending}/>}/>}
-   <TaskMaterialCases key={taskId} taskId={taskId} online={online}/>
+    renderSections={view=><WorkerOrderMaterials {...view} context={context} pending={pending}/>}/>}
+   <WorkerShippedOutputs rows={plan.rows}/>
    {!context.canSubmit&&!context.onHold&&!context.orderComplete&&<Alert type="warning" message="مجوز ثبت این کار فعال نیست. از مسئول تولید پیگیری کنید."/>}
-   {!!plan.rows.length&&<>
+   <section className="worker-pending" aria-label="کارهای باقی‌مانده">
+   <h2>کارهای باقی‌مانده {plan.rows.length>0&&<>· {workerNumber(pending.length)} ردیف</>}</h2>
+   {!!drafted.length&&<div className="worker-summary">
+    <strong>پیش‌نویس در انتظار تأیید ارسال</strong>
+    {drafted.map(row=><p key={row.key}>{row.name} · {workerNumber(row.drafted)} {row.unit} برای {row.destination?.name}</p>)}
+    <Button block onClick={onReceipts} disabled={busy}>رفتن به تأیید رسیدهای آماده</Button>
+   </div>}
+   {!!plan.rows.length&&!pending.length&&<p>{drafted.length?'همهٔ مانده در پیش‌نویس است. ارسال را از قسمت تحویل تأیید کنید.':'همهٔ خروجی‌های این مرحله ارسال شده‌اند. وضعیت دریافت را در تحویل‌های انجام‌شده ببینید.'}</p>}
+   {!!pending.length&&<>
     <p>تعداد آمادهٔ تحویل را وارد کنید. مرحله و نفر بعد از مسیر همین سفارش مشخص شده‌اند.</p>
     <Button block size="large" disabled={disabled||!canFillAll} onClick={()=>{setAmounts(Object.fromEntries(pending.map(r=>[r.key,r.remaining])));setError('');}}>همهٔ مانده طبق سفارش آماده است</Button>
-    {plan.rows.map(row=><article className="worker-line" key={row.key}>
+    {pending.map(row=><article className="worker-line" key={row.key}>
      <h3>{row.name}</h3>{row.patternCode&&<p>چرم این الگو: <strong>{row.materialName || 'طبق گروه متریال شناسنامه'}</strong></p>}<p>تحویل به: <strong>{row.destination?.name||'مرحله مشخص نیست'}</strong> — {row.destination?.person_name||'مسئول مشخص نیست'}</p>
      <div className="worker-output-counts"><span>نیاز: {workerNumber(row.planned)} {row.unit}</span><span>ارسال‌شده: {workerNumber(row.sent)}</span><span>دریافت‌شده: {workerNumber(row.received)}</span><strong>ماندهٔ ثبت‌نشده: {workerNumber(row.remaining)}</strong></div>
-     {row.drafted>0&&<p>پیش‌نویس آمادهٔ تأیید ارسال: {workerNumber(row.drafted)} {row.unit}</p>}
-     {row.issue&&pending.includes(row)&&<Alert type="warning" message={row.issue}/>}
+     {row.issue&&<Alert type="warning" message={row.issue}/>}
      <label>آمادهٔ تحویل این نوبت ({row.unit})<InputNumber aria-label={`آمادهٔ تحویل ${row.name}`} inputMode="decimal" min={0} max={row.remaining}
       value={amounts[row.key]||0} formatter={formatGroupedNumberInput} parser={value=>parseGroupedNumberInput(value?.replace(/٫/g,'.'))}
       disabled={disabled||!!row.issue||row.remaining<=0} onChange={value=>setAmounts(old=>({...old,[row.key]:Number(value||0)}))}/></label>
@@ -96,15 +110,16 @@ export default function WorkerTaskWork({ taskId, gateway, online, onBack, onRece
       options={context.bundles.filter(b=>b.product_id===row.productId).map(b=>({value:b.id,label:`${b.label} — ${workerNumber(b.stock)} ${b.unit}`}))}
       onChange={value=>setBundles(old=>({...old,[row.key]:value}))}/></label>}
     </article>)}
-    {plan.rows.some(r=>r.drafted>0)&&<Button block onClick={onReceipts} disabled={busy}>رفتن به تأیید رسیدهای آماده</Button>}
     <p>با دکمهٔ زیر تأیید می‌کنید مقادیر واردشده را انجام داده‌اید و به نفرهای نوشته‌شده تحویل داده‌اید. نفر بعد دریافت واقعی را جداگانه تأیید می‌کند.</p>
-    <Button block size="large" type="primary" loading={busy} disabled={loading||!online||!context.canSubmit||(!uncertain&&!plan.rows.some(r=>(amounts[r.key]||0)>0))}
-     onClick={()=>void submit()}>{uncertain?'تلاش دوباره برای همین ثبت':'انجام شد و تحویل دادم'}</Button>
+    <Button block size="large" type="primary" aria-label={submitLabel} loading={busy} disabled={loading||!online||!context.canSubmit||(!uncertain&&!pending.some(r=>(amounts[r.key]||0)>0))}
+     onClick={()=>void submit()}>{submitLabel}</Button>
    </>}
    {plan.final.map(route=><div className="worker-summary" key={route.id}><strong>{route.state}</strong><p>خروجی نهایی: {workerNumber(route.perItem*context.quantity)} {route.unit}</p><p>این مرحله به موجودی محصول خروجی ختم می‌شود.</p></div>)}
    {!!plan.final.length&&context.orderQuantity!=null&&context.orderQuantity!==context.quantity&&<Alert type="info" message={`ثبت محصول خروجی، کل سفارش ${workerNumber(context.orderQuantity)} عددی را تکمیل می‌کند و به آماده‌بودن همهٔ خطوط نیاز دارد.`}/>}
    {!!plan.final.length&&(context.canComplete?<Button block type="primary" size="large" disabled={disabled} onClick={()=>setCompleting(true)}>ثبت محصول خروجی و تکمیل تولید</Button>:<Alert type="info" message="پس از آماده‌شدن خروجی، مسئول دارای مجوز تکمیل تولید باید محصول را در انبار ثبت کند."/>)}
    {!plan.rows.length&&!plan.final.length&&<Alert type="warning" message="مسیر خروجی برای این مرحله تعریف نشده است؛ مسئول تولید باید شناسنامهٔ سفارش را بررسی کند."/>}
+   </section>
+   <TaskMaterialCases key={taskId} taskId={taskId} online={online}/>
   </>}</Spin>
   {completing&&context&&<Suspense fallback={<Spin/>}><CompleteProductionVariant orderId={context.orderId} onClose={()=>setCompleting(false)} onCompleted={()=>{setSuccess('محصول خروجی ثبت شد و سفارش تکمیل شد.');void load();}}/></Suspense>}
  </section>;

@@ -277,6 +277,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
   const [dynamicOptions, setDynamicOptions] = useState<Record<string, any[]>>({});
 
   const [currentStep, setCurrentStep] = useState(0);
+  const refreshReceiptBoard = useRef<() => Promise<void>>(null);
   const [isChangingStep, setIsChangingStep] = useState(false);
   const materialSaveHandlersRef = useRef(new Map<string, () => Promise<boolean>>());
   const [startMaterials, setStartMaterials] = useState<StartMaterialGroup[]>([]);
@@ -1138,6 +1139,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
     await Promise.all([
       currentStep === 0 && loadSelectableOrders(),
       currentStep === 3 && loadStartStageContext(),
+      currentStep === 3 && refreshReceiptBoard.current?.(),
       loadSelectedOrders(ids, true),
     ]);
   }, [currentStep, loadSelectableOrders, loadSelectedOrders, loadStartStageContext, selectedOrderIds]);
@@ -3045,7 +3047,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
 
   const renderStartStep = () => (
     <Card className="rounded-2xl">
-      <ProductionReceiptBoard orderIds={selectedOrderIds} />
+      <ProductionReceiptBoard orderIds={selectedOrderIds} refreshRef={refreshReceiptBoard} />
       <div className="space-y-4">
         <div className="rounded-xl border border-gray-200 bg-gray-50 p-3 text-xs text-gray-600">
           تعداد سفارش انتخاب شده: <span className="font-semibold">{toPersianNumber(selectedOrderRows.length)}</span>
@@ -3065,7 +3067,10 @@ const ProductionGroupOrderWizard: React.FC = () => {
                 لیست فرم‌های تحویل کالا (فقط فرم‌هایی که مرحله تحویل‌دهنده آن‌ها «شروع تولید» است)
               </div>
               <div className="flex items-center gap-2">
-                <Button icon={<ReloadOutlined />} loading={startFormsLoading} onClick={() => void loadStartStageContext()}>
+                <Button icon={<ReloadOutlined />} loading={startFormsLoading} onClick={() => {
+                  void loadStartStageContext();
+                  void refreshReceiptBoard.current?.();
+                }}>
                   بروزرسانی
                 </Button>
                 <Button

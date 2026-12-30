@@ -17,6 +17,16 @@ function context(state) {
   if (state === 'partial') materials.push({key:'interfacing',product_id:'interfacing-b'});
   const receipt = (number,changes={})=>({...order,id:'receipt-'+number,number,status:'received',
     source_task_id:null,destination_task_id:task.id,returned_at:null,lines:[{id:'line-'+number,sent:2,received:2}],...changes});
+  const output=(number,code,status,sent,received)=>receipt(number,{
+    source_task_id:task.id,destination_task_id:pack.id,route_id:'route-'+code,route_quantity:sent,status,
+    lines:[{id:'line-'+number,product_name:code,unit:'عدد',sent,received}],
+  });
+  const outgoing=[];
+  if(['mixed','drafted','sent'].includes(state)) {
+    outgoing.push(output(61,'FO1','sent',10,0), output(62,'FO2','received',10,10),
+      output(63,'GH1','partial',6,2),output(64,'GH1',state==='sent'?'sent':'draft',1,0));
+    if(state!=='mixed') outgoing.push(output(65,'GH1','sent',3,0));
+  }
   return {
     orderId:order.order_id, orderName:order.order_name, quantity:10, orderQuantity:10,
     task, tasks:[task,pack], materials, bundles:[], canSubmit:true, canComplete:false, orderComplete:false, onHold:false,
@@ -28,6 +38,7 @@ function context(state) {
       receipt(54,{status:'sent',lines:[{id:'line-54',sent:2,received:0}]}),
       receipt(55,{status:'partial',lines:[{id:'line-55',sent:2,received:1}]}),
       receipt(56,{status:'cancelled'}),
+      ...outgoing,
     ],
   };
 }
@@ -39,6 +50,7 @@ function context(state) {
     page.setDefaultTimeout(15000);
     const errors=[], submissions=[];
     let state='missing';
+    const short=()=>state==='missing'||state==='partial';
     page.on('pageerror',e=>errors.push(e.message));
     await page.route('**/api/stageSupply',route=>route.fulfill({json:{data:true}}));
     await page.route('**/api/rpc',route=>{
@@ -49,8 +61,8 @@ function context(state) {
       if (name==='my_worker_task') return route.fulfill({json:{data:context(state)}});
       if (name==='my_stage_supply') return route.fulfill({json:{data:[{
         product_id:'foam-sku',name:'فوم آزمایشی',unit:'میلیمتر مربع',required:800,remaining:800,
-        consumed:0,own_stock:state==='ready'?800:100,own_free:0,reusable_stock:0,in_transit:0,
-        drafted:0,shortage:state==='ready'?0:700,can_allocate:0,
+        consumed:0,own_stock:short()?100:800,own_free:0,reusable_stock:0,in_transit:0,
+        drafted:0,shortage:short()?700:0,can_allocate:0,
       }]}});
       if (name==='submit_worker_output') {
         submissions.push(args.command.rows);
@@ -114,7 +126,47 @@ function context(state) {
     assert.ok(await submit.isEnabled());
     assert.equal(submissions.length,1);
     await checkWidth();
+
+    state='mixed';
+    await button('تازه‌سازی کار').click();
+    await portal.getByText('مجموعهٔ کامل ارسال‌شده: ۶ از ۱۰',{exact:true}).waitFor();
+    const shipped=portal.locator('details.worker-shipped');
+    const drafts=button('رفتن به تأیید رسیدهای آماده');
+    await shipped.locator('summary').waitFor();
+    assert.equal(await shipped.evaluate(el=>el.open),false);
+    await shipped.locator('summary').click();
+    const history=shipped.locator('article');
+    assert.equal(await history.count(),3);
+    for(const code of codes) {
+      const row=history.filter({has:page.getByRole('heading',{name:code,level:3,exact:true})});
+      const text=await row.innerText();
+      if(code==='FO2') assert.doesNotMatch(text,/در انتظار تأیید/);
+      else assert.match(text,/در انتظار تأیید/);
+    }
+    assert.equal(await input('FO1').count()+await input('FO2').count(),0);
+    assert.equal(await portal.getByRole('spinbutton',{name:/^آمادهٔ تحویل /}).count(),1);
+    assert.ok(await drafts.isVisible());
+    await all.click();
+    assert.equal(await input('GH1').inputValue(),'۳','ten needed less six shipped and one draft');
+    await checkWidth();
+    await submit.click();
+    await portal.getByText(/توقف آزمایشی ارسال/).waitFor();
+    assert.deepEqual(submissions[1],[{route_id:'route-GH1',quantity:3}]);
+
+    // The last piece is already in a draft, so it needs confirmation, not another submission.
+    state='drafted';
+    await button('تازه‌سازی کار').click();
+    await portal.getByText('مجموعهٔ کامل ارسال‌شده: ۹ از ۱۰',{exact:true}).waitFor();
+    assert.ok(await drafts.isVisible());
+    assert.equal(await input('GH1').count(),0);
+    state='sent';
+    await button('تازه‌سازی کار').click();
+    await portal.getByText('مجموعهٔ کامل ارسال‌شده: ۱۰ از ۱۰',{exact:true}).waitFor();
+    assert.equal(await portal.getByRole('spinbutton',{name:/^آمادهٔ تحویل /}).count(),0);
+    assert.equal(await submit.count()+await all.count()+await drafts.count(),0);
+    assert.equal(submissions.length,2);
+    await checkWidth();
     assert.deepEqual(errors,[]);
-    console.log('PASS worker order identity, receipt scope, missing and ambiguous groups, refresh and guarded submission at 320px.');
+    console.log('PASS worker order identity, receipt scope, material checks, shipped history, draft confirmation and remaining-only submission at 320px.');
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

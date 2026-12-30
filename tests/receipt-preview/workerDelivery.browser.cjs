@@ -38,6 +38,7 @@ const assert=require('node:assert/strict');
     await portal.getByText('دریافت شما ثبت شد.',{exact:true}).waitFor();
     await portal.getByTitle('کارهای من',{exact:true}).click();
     await portal.getByRole('button',{name:'انجام کار و تحویل بعدی'}).click();
+    await portal.locator('.worker-stock summary').first().click();
     await portal.getByText('مصرف ثبت‌شده ۰ سانتیمتر طول',{exact:true}).waitFor();
     // 12 received minus 10 reserved for the task. The 2 free from an earlier order stay separate.
     await portal.getByText('ماندهٔ قابل تخصیص به سفارش بعدی ۲ سانتیمتر طول',{exact:true}).waitFor();
