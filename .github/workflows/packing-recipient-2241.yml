@@ -1,4 +1,4 @@
-name: Verify and reassign one packing task
+name: Read packing audit metadata only
 on:
   push:
     branches: [codex/packing-recipient-2241]
@@ -36,24 +36,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Bind the transaction to the reviewed data fingerprints
-        run: |
-          node --input-type=module <<'JS'
-          import { readFileSync, writeFileSync } from 'node:fs';
-          import assert from 'node:assert/strict';
-          const expected = {"ORIGINAL_SHA":"ccd75c05f4313dd5ca6b6605b7f82e229326fa70783070667184058e0dcaabae","NEW_SHA":"759a3b6dd8942c67169332bbd504453d6a8fcd8c5a4d399997bf828cdeae68f2","SCOPE_SHA":"710c0bc263e1476a4da702b71294ea7bd088e027681d2222aff9ef2fa7798da2","DETAIL_SHA":"0768179991d121037c922ea14b2329822a027ad30dea836d33df5466aaba866d"};
-          let sql = readFileSync('operations/packing-recipient.sql','utf8').trim();
-          for (const [key,value] of Object.entries(expected)) {
-            assert.match(value,/^[0-9a-f]{64}$/);
-            assert.equal(sql.split('{{'+key+'}}').length,2);
-            sql=sql.replaceAll('{{'+key+'}}',value);
-          }
-          assert.ok(!sql.includes('{{') && sql.endsWith('COMMIT;'));
-          const script = readFileSync('operations/packing-recipient.sh','utf8');
-          assert.equal(script.split('__SQL__').length,2);
-          writeFileSync(process.env.RUNNER_TEMP+'/repair.sh',script.replace('__SQL__',()=>sql),{mode:0o600});
-          JS
-          bash -n "$RUNNER_TEMP/repair.sh"
       - name: Authenticate the server and test SSH
         env:
           SERVER_HOST: ${{ secrets.SERVER_HOST }}
@@ -231,20 +213,25 @@ jobs:
             echo "::error::GitHub runner could not establish the deployment SSH session."
             exit 1
           fi
-      - name: Verify the backup then correct and check the recipient atomically
-        env:
-          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH || '/var/www/erp-mehrbanoo' }}
+      - name: Read only task audit trigger metadata without accessing staff rows
         run: |
-          [[ "$DEPLOY_PATH" =~ ^/[a-zA-Z0-9._/-]+$ && "$DEPLOY_PATH" != *'/../'* && "$DEPLOY_PATH" != *'/..' ]]
           log="$RUNNER_TEMP/erp-ssh/result.log"
-          if timeout 450s ssh -F "$RUNNER_TEMP/erp-ssh/config" erp-production "bash -s -- '$DEPLOY_PATH'" <"$RUNNER_TEMP/repair.sh" >"$log" 2>&1; then
-            grep -E '^REPAIR_STAGE=[a-zA-Z0-9 _.-]+$' "$log"
-            grep -q '^REPAIR_STAGE=committed ' "$log"
-          else
-            grep -E '^REPAIR_(STAGE|ERROR)=[a-zA-Z0-9 _.-]+$' "$log" || true
-            echo "::error::Correction not verified. Check the live recipient and revision before any retry."
-            exit 1
-          fi
+          timeout 45s ssh -F "$RUNNER_TEMP/erp-ssh/config" erp-production 'docker exec -i -e PGOPTIONS=-cdefault_transaction_read_only=on supabase-db psql -X -qAt -U postgres -d postgres -v ON_ERROR_STOP=1 -f -' >"$log" 2>&1 <<'SQL'
+          BEGIN READ ONLY;
+          SET LOCAL statement_timeout='10s';
+          SELECT 'REPAIR_STAGE='||concat_ws(' ',p.pronamespace::regnamespace,p.proname,t.tgtype,t.tgenabled,
+            'fields',strpos(lower(p.prosrc),'updated_by')>0,strpos(lower(p.prosrc),'updated_at')>0,
+            'user',strpos(lower(p.prosrc),'auth.uid()')>0,
+            'now',strpos(lower(p.prosrc),'now()')>0,'utc',strpos(lower(p.prosrc),'utc')>0,
+            'timestamp',strpos(lower(p.prosrc),'current_timestamp')>0,'clock',strpos(lower(p.prosrc),'clock_timestamp')>0)
+          FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid
+          WHERE t.tgrelid='public.tasks'::regclass AND NOT t.tgisinternal AND (t.tgtype&16)=16;
+          SELECT 'REPAIR_STAGE='||concat_ws(' ',a.attname,format_type(a.atttypid,NULL),a.atttypmod)
+          FROM pg_attribute a WHERE a.attrelid='public.tasks'::regclass AND a.attname IN ('updated_at','updated_by');
+          SELECT 'REPAIR_STAGE=system session '||(auth.uid() IS NULL)::text;
+          ROLLBACK;
+          SQL
+          grep -E '^REPAIR_STAGE=[a-zA-Z0-9 _.-]+$' "$log"
       - name: Remove temporary SSH credential
         if: always()
         run: rm -f -- "$RUNNER_TEMP/erp-ssh/key"
