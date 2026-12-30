@@ -1,0 +1,250 @@
+name: Verify and reassign one packing task
+on:
+  push:
+    branches: [codex/packing-recipient-2241]
+permissions:
+  contents: read
+concurrency:
+  group: erp-mehrbanoo-production
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+jobs:
+  test:
+    if: github.repository == 'FarzadKalam/Bartar-Leather---ERP' && github.ref == 'refs/heads/codex/packing-recipient-2241'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test the scoped SQL transaction and rollback on synthetic PostgreSQL
+        run: |
+          bash -n operations/packing-recipient.sh
+          npm install --prefix .tmp-tests/pg-validation --no-save --package-lock=false --ignore-scripts @electric-sql/pglite@0.5.11
+          node tests/packingRecipientRepair.test.mjs
+  repair:
+    if: github.repository == 'FarzadKalam/Bartar-Leather---ERP' && github.ref == 'refs/heads/codex/packing-recipient-2241'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Bind the transaction to the reviewed data fingerprints
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          import assert from 'node:assert/strict';
+          const expected = {"ORIGINAL_SHA":"ccd75c05f4313dd5ca6b6605b7f82e229326fa70783070667184058e0dcaabae","NEW_SHA":"759a3b6dd8942c67169332bbd504453d6a8fcd8c5a4d399997bf828cdeae68f2","SCOPE_SHA":"710c0bc263e1476a4da702b71294ea7bd088e027681d2222aff9ef2fa7798da2","DETAIL_SHA":"8dcafdc40a5bfac6f35050bfaef578d5b6bceabc064cdd0a90950a44aa3374b0"};
+          let sql = readFileSync('operations/packing-recipient.sql','utf8').trim();
+          for (const [key,value] of Object.entries(expected)) {
+            assert.match(value,/^[0-9a-f]{64}$/);
+            assert.equal(sql.split('{{'+key+'}}').length,2);
+            sql=sql.replaceAll('{{'+key+'}}',value);
+          }
+          assert.ok(!sql.includes('{{') && sql.endsWith('COMMIT;'));
+          const script = readFileSync('operations/packing-recipient.sh','utf8');
+          assert.equal(script.split('__SQL__').length,2);
+          writeFileSync(process.env.RUNNER_TEMP+'/repair.sh',script.replace('__SQL__',()=>sql),{mode:0o600});
+          JS
+          bash -n "$RUNNER_TEMP/repair.sh"
+      - name: Authenticate the server and test SSH
+        env:
+          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+          SERVER_PORT: ${{ secrets.SERVER_PORT || '22' }}
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+          SERVER_SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+          SERVER_KNOWN_HOSTS: ${{ secrets.SERVER_KNOWN_HOSTS }}
+        run: |
+          [[ "$SERVER_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          [[ "$SERVER_USER" =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ ]]
+          [[ "$SERVER_PORT" =~ ^[0-9]{1,5}$ ]] && (( 10#$SERVER_PORT > 0 && 10#$SERVER_PORT <= 65535 ))
+          [[ -n "$SERVER_SSH_KEY" ]] || { echo "::error::Missing ERP deployment SSH credential."; exit 1; }
+          if timeout 35s python3 - <<'PY'
+          import errno
+          import os
+          import re
+          import socket
+          import time
+          from concurrent.futures import ThreadPoolExecutor
+
+          def resolve(host, port):
+              return list(dict.fromkeys(
+                  (family, protocol, address)
+                  for family, _, protocol, _, address in socket.getaddrinfo(
+                      host, port, type=socket.SOCK_STREAM
+                  )
+              ))
+
+          def probe(endpoint):
+              family, protocol, address = endpoint
+              with socket.socket(family, socket.SOCK_STREAM, protocol) as connection:
+                  connection.settimeout(8)
+                  try:
+                      connection.connect(address)
+                  except TimeoutError:
+                      return "TCP timed out"
+                  except ConnectionRefusedError:
+                      return "TCP connection refused"
+                  except OSError as error:
+                      if error.errno in {errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ENETDOWN}:
+                          return "TCP route unreachable"
+                      return "other TCP connection error"
+
+                  deadline = time.monotonic() + 8
+                  banner = b""
+                  while len(banner) < 8192:
+                      remaining = deadline - time.monotonic()
+                      if remaining <= 0:
+                          return "TCP connected but SSH banner timed out"
+                      connection.settimeout(remaining)
+                      try:
+                          chunk = connection.recv(1024)
+                      except TimeoutError:
+                          return "TCP connected but SSH banner timed out"
+                      except OSError:
+                          return "TCP connection closed before SSH banner"
+                      if not chunk:
+                          return "TCP connection closed before SSH banner"
+                      banner += chunk
+                      if re.search(rb"(?m)^SSH-(?:2\.0|1\.99)-[!-~]+", banner):
+                          return "SSH banner received"
+                  return "TCP connected but SSH banner was not recognized"
+
+          def main():
+              port = int(os.environ["SERVER_PORT"])
+              if port == 22:
+                  print("Configured SSH port matches the expected default.")
+              else:
+                  print("::warning::Configured SSH port differs from the expected default.")
+              try:
+                  targets = resolve(os.environ["SERVER_HOST"], port)
+              except socket.gaierror:
+                  print("::error::Deployment endpoint DNS resolution failed.")
+                  return 1
+              if not targets:
+                  print("::error::Deployment endpoint DNS returned no addresses.")
+                  return 1
+              try:
+                  public = resolve("mehrbanoo.tazesystem.ir", 443)
+                  if {a[0] for _, _, a in targets} & {a[0] for _, _, a in public}:
+                      print("Deployment and public ERP DNS addresses overlap.")
+                  else:
+                      print("::warning::Deployment and public ERP DNS addresses differ. A separate SSH endpoint can be intentional.")
+              except socket.gaierror:
+                  print("::warning::Public ERP DNS could not be resolved for comparison.")
+              with ThreadPoolExecutor(max_workers=8) as pool:
+                  results = set(pool.map(probe, targets))
+              for result in sorted(results):
+                  print(f"SSH connectivity check: {result}.")
+              if "SSH banner received" not in results:
+                  print("::error::No configured deployment endpoint provided an SSH banner. Production was not changed.")
+                  return 1
+              return 0
+
+          try:
+              raise SystemExit(main())
+          except Exception:
+              print("::error::The SSH connectivity diagnostic could not complete.")
+              raise SystemExit(1)
+          PY
+          then
+            echo "SSH connectivity confirmed before host-key verification."
+          else
+            diagnostic_status=$?
+            if [[ "$diagnostic_status" -eq 124 ]]; then
+              echo "::error::The SSH connectivity diagnostic exceeded its time limit."
+            fi
+            exit 1
+          fi
+          umask 077
+          mkdir "$RUNNER_TEMP/erp-ssh"
+          printf '%s\n' "$SERVER_SSH_KEY" | tr -d '\r' > "$RUNNER_TEMP/erp-ssh/key"
+          if [[ -n "$SERVER_KNOWN_HOSTS" ]]; then
+            printf '%s\n' "$SERVER_KNOWN_HOSTS" | tr -d '\r' > "$RUNNER_TEMP/erp-ssh/known_hosts"
+          elif [[ -s .github/ssh/production_host_fingerprints ]]; then
+            tr -d '\r' < .github/ssh/production_host_fingerprints > "$RUNNER_TEMP/erp-ssh/fingerprints"
+            if grep -qvE '^SHA256:[a-zA-Z0-9+/]{43}$' "$RUNNER_TEMP/erp-ssh/fingerprints"; then
+              echo "::error::The trusted fingerprint file must contain one SHA256 fingerprint per line."
+              exit 1
+            fi
+            timeout 15 ssh-keyscan -T 8 -p "$SERVER_PORT" "$SERVER_HOST" > "$RUNNER_TEMP/erp-ssh/candidates" 2> "$RUNNER_TEMP/erp-ssh/scan.log" || true
+            if [[ ! -s "$RUNNER_TEMP/erp-ssh/candidates" ]]; then
+              echo "::error::GitHub runner could not reach SSH to obtain a server host key."
+              exit 1
+            fi
+            while read -r _ key_type public_key _; do
+              [[ "$key_type" =~ ^[a-zA-Z0-9@._-]+$ && "$public_key" =~ ^[a-zA-Z0-9+/]+=*$ ]] || continue
+              printf '%s %s\n' "$key_type" "$public_key" > "$RUNNER_TEMP/erp-ssh/public_key"
+              fingerprint="$(ssh-keygen -l -E sha256 -f "$RUNNER_TEMP/erp-ssh/public_key" 2> /dev/null | awk '{print $2}')" || continue
+              if grep -Fxq -- "$fingerprint" "$RUNNER_TEMP/erp-ssh/fingerprints"; then
+                printf 'erp-production %s %s\n' "$key_type" "$public_key" >> "$RUNNER_TEMP/erp-ssh/known_hosts"
+              fi
+            done < "$RUNNER_TEMP/erp-ssh/candidates"
+            if [[ ! -s "$RUNNER_TEMP/erp-ssh/known_hosts" ]]; then
+              echo "::error::SSH responded but none of its host keys matched the trusted fingerprints."
+              exit 1
+            fi
+          else
+            echo "::error::The trusted ERP server host key is missing."
+            exit 1
+          fi
+          ssh-keygen -F erp-production -f "$RUNNER_TEMP/erp-ssh/known_hosts" > /dev/null || {
+            echo "::error::The trusted server host key must use the erp-production alias."
+            exit 1
+          }
+          cat > "$RUNNER_TEMP/erp-ssh/config" <<EOF
+          Host erp-production
+            HostName $SERVER_HOST
+            HostKeyAlias erp-production
+            Port $SERVER_PORT
+            User $SERVER_USER
+            IdentityFile $RUNNER_TEMP/erp-ssh/key
+            UserKnownHostsFile $RUNNER_TEMP/erp-ssh/known_hosts
+            GlobalKnownHostsFile /dev/null
+            StrictHostKeyChecking yes
+            IdentitiesOnly yes
+            BatchMode yes
+            ConnectTimeout 12
+            ConnectionAttempts 1
+            ServerAliveInterval 15
+            ServerAliveCountMax 2
+          EOF
+          if timeout 20 ssh -F "$RUNNER_TEMP/erp-ssh/config" erp-production true 2>"$RUNNER_TEMP/erp-ssh/probe.log"; then
+            echo "GitHub runner authenticated the ERP server over SSH."
+          elif grep -Eqi 'timed out|connection timeout' "$RUNNER_TEMP/erp-ssh/probe.log"; then
+            echo "::error::GitHub runner SSH connection timed out. Production was not changed."
+            exit 1
+          elif grep -Eqi 'host key verification failed|host identification has changed|no .* host key is known' "$RUNNER_TEMP/erp-ssh/probe.log"; then
+            echo "::error::The server did not match the pinned SSH host key."
+            exit 1
+          elif grep -qi 'permission denied' "$RUNNER_TEMP/erp-ssh/probe.log"; then
+            echo "::error::The server did not accept the deployment SSH credential."
+            exit 1
+          else
+            echo "::error::GitHub runner could not establish the deployment SSH session."
+            exit 1
+          fi
+      - name: Verify the backup then correct and check the recipient atomically
+        env:
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH || '/var/www/erp-mehrbanoo' }}
+        run: |
+          [[ "$DEPLOY_PATH" =~ ^/[a-zA-Z0-9._/-]+$ && "$DEPLOY_PATH" != *'/../'* && "$DEPLOY_PATH" != *'/..' ]]
+          log="$RUNNER_TEMP/erp-ssh/result.log"
+          if timeout 450s ssh -F "$RUNNER_TEMP/erp-ssh/config" erp-production "bash -s -- '$DEPLOY_PATH'" <"$RUNNER_TEMP/repair.sh" >"$log" 2>&1; then
+            grep -E '^REPAIR_STAGE=[a-zA-Z0-9 _.-]+$' "$log"
+            grep -q '^REPAIR_STAGE=committed ' "$log"
+          else
+            grep -E '^REPAIR_(STAGE|ERROR)=[a-zA-Z0-9 _.-]+$' "$log" || true
+            echo "::error::Correction not verified. Check the live recipient and revision before any retry."
+            exit 1
+          fi
+      - name: Remove temporary SSH credential
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/erp-ssh/key"
