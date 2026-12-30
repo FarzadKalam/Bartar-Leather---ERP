@@ -130,9 +130,13 @@ try {
   await checkRejected('missing movement type','UPDATE stock_transfers SET receipt_phase=NULL',undefined,/REPAIR_HISTORY_CHANGED/);
   await db.exec(`
     ALTER TABLE tasks ADD COLUMN updated_by uuid DEFAULT gen_random_uuid(), ADD COLUMN updated_at timestamptz DEFAULT now();
-    CREATE FUNCTION public.update_updated_at_column() RETURNS trigger LANGUAGE plpgsql AS $$
-      BEGIN NEW.updated_at=now(); NEW.updated_by=auth.uid(); RETURN NEW; END $$;
-    CREATE TRIGGER update_tasks_modtime BEFORE UPDATE ON tasks FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
+    CREATE SCHEMA extensions;
+    CREATE FUNCTION public.handle_record_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF TG_OP='UPDATE' THEN NEW.updated_by=auth.uid(); END IF; RETURN NEW; END $$;
+    CREATE FUNCTION extensions.moddatetime() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN NEW.updated_at=now(); RETURN NEW; END $$;
+    CREATE TRIGGER audit_tasks BEFORE INSERT OR UPDATE ON tasks FOR EACH ROW EXECUTE FUNCTION public.handle_record_audit();
+    CREATE TRIGGER update_tasks_modtime BEFORE UPDATE ON tasks FOR EACH ROW EXECUTE FUNCTION extensions.moddatetime('updated_at');
   `);
   await seed();
   const prior=await snapshot();

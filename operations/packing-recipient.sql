@@ -115,14 +115,17 @@ BEGIN
   GET DIAGNOSTICS changed = ROW_COUNT;
   IF changed<>15 THEN RAISE EXCEPTION 'REPAIR_RECEIPT_COUNT'; END IF;
   SELECT to_jsonb(t)-'assignee_id' INTO STRICT after_task FROM tasks t WHERE id=task_key AND assignee_id=next_id;
-  -- Standard ERP edit metadata is maintained solely by the existing trigger.
+  -- The hosted ERP maintains these two fields with separate existing triggers.
   -- A system operation has no user identity. Never attribute it to either worker.
   IF after_task->'updated_by' IS DISTINCT FROM before_task->'updated_by' THEN
     IF auth.uid() IS NOT NULL OR after_task->'updated_by' IS DISTINCT FROM 'null'::jsonb
         OR (after_task->>'updated_at')::timestamptz IS DISTINCT FROM transaction_timestamp()
         OR NOT EXISTS (SELECT 1 FROM pg_trigger g JOIN pg_proc p ON p.oid=g.tgfoid
-             WHERE g.tgrelid='public.tasks'::regclass AND g.tgenabled='O' AND g.tgtype=19
-               AND p.proname='update_updated_at_column' AND p.pronamespace='public'::regnamespace)
+             WHERE g.tgrelid='public.tasks'::regclass AND g.tgenabled='O' AND g.tgtype=23
+               AND p.oid='public.handle_record_audit()'::regprocedure
+               AND lower(p.prosrc) LIKE '%updated_by%' AND lower(p.prosrc) LIKE '%auth.uid()%')
+        OR NOT EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid='public.tasks'::regclass
+             AND g.tgenabled='O' AND g.tgtype=19 AND g.tgfoid='extensions.moddatetime()'::regprocedure)
       THEN RAISE EXCEPTION 'REPAIR_AUDIT_UNEXPECTED'; END IF;
     RAISE NOTICE 'REPAIR_SYSTEM_MODTIME';
   END IF;
