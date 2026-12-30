@@ -72,7 +72,7 @@ const context = {
     const button=name=>page.getByRole('button',{name,exact:true});
     const checkWidth=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await button('نمونهٔ گردش کار تولید').click();
-    await button('انجام کار و تحویل بعدی').click();
+    await page.locator(`button[data-worker-task="${task.id}"]`).click();
     const incoming=page.locator('.worker-incoming');
     const identity=page.locator('.worker-task-identity');
     const cards=incoming.locator('article');

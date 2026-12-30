@@ -12,9 +12,9 @@ const assert=require('node:assert/strict');
     const portal=page.locator('.worker-app');
     const button=name=>portal.getByRole('button',{name,exact:true});
     await page.getByRole('button',{name:'نمونهٔ گردش کار تولید',exact:true}).click();
-    await portal.getByRole('heading',{name:'سلام مسئول لیزر',exact:true}).waitFor();
-    await portal.getByTitle('کارهای من',{exact:true}).click();
-    await button('انجام کار و تحویل بعدی').click();
+    await portal.getByRole('heading',{name:'سلام، مسئول لیزر',exact:true}).waitFor();
+    await portal.getByRole('navigation').getByRole('button',{name:'کارهای من',exact:true}).click();
+    await portal.locator('button[data-worker-task]').click();
     await button('همهٔ مانده طبق سفارش آماده است').click();
     const message='هیچ خروجی از این نوبت ثبت نشد.\n'+
       'موجودی دریافت‌شده و آزاد «آستر سوییت مشکی» در مرحلهٔ «برش لیزر» کافی نیست. ارسال قطعهٔ AS1، AS2 به «بسته‌بندی» به 1360380 میلیمتر مربع نیاز دارد. آزاد 0، کسری 1360380 میلیمتر مربع. برای کسری باقی‌مانده از انبار رسید بگیرید و دریافت واقعی را در این مرحله تأیید کنید.\n\n'+
@@ -25,8 +25,12 @@ const assert=require('node:assert/strict');
       attempts++;
       return route.fulfill({json:{data:null,error:{code:'P0001',message,details:'internal-id',hint:'debug-hint'}}});
     });
-    const submit=portal.locator('button').filter({hasText:'انجام شد و تحویل دادم'});
+    const review=button('مرور تحویل');
+    const submit=button('انجام شد و تحویل دادم');
     for(let i=1;i<=2;i++) {
+      await review.click();
+      await submit.waitFor();
+      assert.equal(attempts,i-1,'review must not submit anything');
       await submit.click();
       const alert=portal.getByRole('alert').filter({hasText:'هیچ خروجی از این نوبت ثبت نشد'});
       await alert.waitFor();
@@ -42,8 +46,9 @@ const assert=require('node:assert/strict');
       assert.doesNotMatch(text,/internal-id|debug-hint|نتیجهٔ ثبت مشخص نیست/);
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       assert.equal(await portal.getByRole('spinbutton',{name:'آمادهٔ تحویل CH1',exact:true}).inputValue(),'۱۴');
-      assert.equal(await submit.count(),1,await portal.getByRole('button').allTextContents().then(names=>names.join(' / ')));
-      assert.ok(await submit.isEnabled());
+      assert.equal(await review.count(),1,await portal.getByRole('button').allTextContents().then(names=>names.join(' / ')));
+      assert.ok(await review.isEnabled());
+      assert.equal(await submit.count(),0,'rejected output must be reviewed again');
       assert.equal(attempts,i);
     }
     assert.deepEqual(errors,[]);

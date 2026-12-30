@@ -1,0 +1,109 @@
+.worker-pending .worker-output-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin-block: 10px 6px;
+}
+.worker-pending .worker-output-caption label {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0;
+}
+.worker-pending .worker-output-caption .ant-btn {
+  padding: 4px 0;
+  margin: 0;
+}
+.worker-pending .worker-output-control {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+.worker-pending .worker-output-control .ant-input-number {
+  flex: 1;
+  min-width: 0;
+  border-radius: 12px;
+}
+.worker-pending .worker-output-issue {
+  margin-top: 6px;
+  color: #9c3123;
+  font-size: 13px;
+}
+.worker-pending .worker-output-control input {
+  text-align: center;
+  direction: ltr;
+  font-variant-numeric: tabular-nums;
+  font-size: 20px;
+  font-weight: 700;
+  padding-inline: 4px;
+  min-width: 0;
+}
+.worker-app .worker-pending .worker-output-control .ant-btn {
+  flex: 0 0 46px;
+  min-height: 46px;
+  border-radius: 12px;
+  margin: 0;
+  border: 0;
+  box-shadow: none;
+}
+.worker-app .worker-pending .worker-output-control .ant-btn:not(:disabled) {
+  color: #09624e;
+  background: #e4f4ec;
+}
+.worker-app .worker-output-review.worker-receipt {
+  border-top-color: #17614d;
+}
+.worker-app .worker-output-review > h2 {
+  margin: 0 0 12px;
+  font-size: 20px;
+}
+.worker-output-review .worker-task-identity {
+  background: #f2f7f4;
+  border-radius: 14px;
+  padding: 12px 14px;
+}
+.worker-app .worker-output-review .worker-task-identity :is(p,h2) {
+  margin: 0;
+}
+.worker-app .worker-output-review .worker-task-identity h2 {
+  font-size: 16px;
+  color: #235e4b;
+}
+.worker-app .worker-review-destination h3 {
+  margin: 18px 0 0;
+  padding-bottom: 8px;
+  font-size: 16px;
+  border-bottom: 1px solid #d4e1dc;
+}
+.worker-review-destination article {
+  padding-block: 12px;
+}
+.worker-review-destination article + article {
+  border-top: 1px solid #e3e8e4;
+}
+.worker-review-destination article > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  justify-content: space-between;
+}
+.worker-review-destination article strong:last-child {
+  color: #09624e;
+  font-size: 17px;
+}
+.worker-app .worker-review-destination p {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: #51665d;
+}
+.worker-app .worker-review-note {
+  margin: 6px 0 16px;
+  border-radius: 12px;
+  background: #fcf1e0;
+  color: #79430b;
+  padding: 12px;
+  font-size: 14px;
+}

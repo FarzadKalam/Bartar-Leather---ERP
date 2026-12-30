@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { workerHomeGateway } from '../utils/workerHomeData';
 import { Alert, Button, Spin } from 'antd';
 import { Navigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
@@ -44,6 +45,7 @@ export default function WorkerPortal() {
   const [person, setPerson] = useState<string | null | undefined>(undefined);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const personalGateway=useMemo(()=>({...gateway,home:person?workerHomeGateway(person):undefined}),[person]);
   useEffect(() => {
     const previousTitle = document.title;
     document.title = 'همراه من | مهربانو';
@@ -74,5 +76,5 @@ export default function WorkerPortal() {
   if (person === null) return <Navigate to="/login?portal=work" replace />;
   if (error) return <main dir="rtl" className="worker-app"><Alert type="error" message={error} /><Button onClick={()=>setAttempt(value=>value+1)}>تلاش دوباره</Button></main>;
   if (person === undefined) return <main className="worker-app"><Spin tip="در حال بررسی ورود" fullscreen /></main>;
-  return <WorkerPortalView key={person} gateway={gateway} onLogout={()=>void logout()} />;
+  return <WorkerPortalView key={person} gateway={personalGateway} onLogout={()=>void logout()} />;
 }

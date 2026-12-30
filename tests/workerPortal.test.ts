@@ -2,6 +2,7 @@ import * as assert from 'node:assert/strict';
 import { remainingReceipt, workerAction, workerDueLabel, workerReceiptCommand, workerSubmissionUncertain } from '../utils/workerPortal';
 import { receiptTotals, type ProductionReceipt } from '../utils/productionReceiptModel';
 import {workerTaskOutputs,workerOutputProgress,workerOutputCommand,type WorkerTaskContext} from '../utils/workerTask';
+import {homeTasks,taskSummary,workerShortcuts} from '../utils/workerHome';
 
 const receipt: ProductionReceipt = { id:'r', number:2, order_id:'o', order_name:'بایگان',stage_name:'برش اول',status:'partial',revision:2,
   sender_name:'انباردار',receiver_name:'برش‌کار',can_send:false,can_receive:true,can_proxy:false,events:[],
@@ -99,6 +100,24 @@ context.receipts=[{...receipt,id:'out1',source_task_id:'laser',destination_task_
  lines:[{id:'piece2',product_name:'CH2',unit:'عدد',sent:36,received:36}]}];
 outputRows=workerTaskOutputs(context).rows;assert.deepEqual(outputRows.map(r=>r.remaining),[8,48]);
 assert.deepEqual(workerOutputProgress(outputRows,7),{sentProducts:3,acceptedProducts:2});
+const task={id:'laser',order_id:'o',order_name:'بایگان',name:'لیزر',quantity:7,due_date:null,status:'in_progress',on_hold:false};
+const details=taskSummary(task,context);
+assert.equal(details.action,'بررسی خروجی‌ها','multiple destinations cannot be labelled with only one of them');
+assert.deepEqual(details.progress,{total:7,sent:3,accepted:2});
+const another={...task,id:'other',order_id:'another',status:'todo'};
+const inbox={name:'همکار',tasks:[task,another],receipts:[{...receipt,destination_task_id:'other'}],page:0,can_confirm:true};
+assert.equal(homeTasks(inbox,new Map())[0].task.id,'laser','a different order must not reorder a task');
+inbox.receipts[0].order_id='another';
+assert.equal(homeTasks(inbox,new Map())[0].task.id,'other','a personal receipt is a priority');
+assert.equal(homeTasks({...inbox,tasks:[{...task,on_hold:true}]},new Map([[task.id,details]]))[0].summary.follow,true);
+assert.equal(taskSummary(task,{...context,onHold:true}).label,'تولید متوقف است');
+assert.equal(taskSummary(task,{...context,orderId:'another'}).progress,undefined);
+const rights={admin:false,operations:['warehouse'],commerce:['invoices']};
+assert.deepEqual(workerShortcuts(rights).map(x=>x.tab),['operations','commerce','materials']);
+assert.deepEqual(workerShortcuts({...rights,operations:[],commerce:null,title:'مدیر'}),[],'a role title cannot grant permission');
+assert.equal(taskSummary(task,{...context,receipts:[{...receipt,destination_task_id:'laser'}]}).tone,'waiting');
+assert.notEqual(taskSummary(task,{...context,receipts:[{...receipt,destination_task_id:'laser',can_receive:false,can_proxy:true}]}).tone,'waiting');
+console.log('PASS home role combinations, scoped incoming receipts, held orders and partial progress.');
 context.receipts.push({...context.receipts[0],id:'draft',status:'draft',route_quantity:8,lines:[{id:'draft-p',product_name:'CH1',unit:'عدد',sent:8,received:0}]});
 outputRows=workerTaskOutputs(context).rows;assert.equal(outputRows[0].remaining,0);assert.equal(outputRows[0].drafted,8);
 assert.deepEqual(workerOutputProgress(outputRows,7),{sentProducts:3,acceptedProducts:2},'drafts are not completed work');

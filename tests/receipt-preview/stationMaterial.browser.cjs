@@ -1,7 +1,12 @@
 const{chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');const assert=require('node:assert/strict');
 (async()=>{const browser=await chromium.launch({headless:true,executablePath:process.env.TEST_BROWSER_PATH});const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});page.setDefaultTimeout(20000);const errors=[];page.on('pageerror',e=>errors.push(e.message));try{
  await page.goto('http://127.0.0.1:3022/?worker=1');await page.getByRole('button',{name:'نمونهٔ ماندهٔ مواد در خط'}).click();
- const portal=page.locator('.worker-app');await portal.getByRole('button',{name:'برگشت، ضایعات و تسویه',exact:true}).click();
+ const portal=page.locator('.worker-app');
+ async function openMaterials(){
+  await portal.getByRole('navigation').getByRole('button',{name:'خدمات',exact:true}).click();
+  await portal.getByRole('button',{name:'برگشت، ضایعات و تسویه',exact:true}).click();
+ }
+ await openMaterials();
  const section=portal.getByRole('region',{name:'موجودی و برگشت ایستگاه'});
  await section.getByRole('button',{name:'ثبت برگشت، ضایعات یا شمارش',exact:true}).click();
  await section.getByRole('spinbutton',{name:'مقدار درخواست مواد'}).fill('1');await section.getByRole('textbox',{name:'دلیل درخواست مواد'}).fill('برگشت نخ قابل استفاده');
@@ -9,7 +14,7 @@ const{chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');const asser
  await section.getByRole('button',{name:'ثبت درخواست',exact:true}).click();await section.getByText('ثبت شد. نتیجه در سوابق زیر نمایش داده می‌شود.',{exact:true}).waitFor();
  await section.getByText('دریافت انبار: ۰ سانتیمتر طول',{exact:true}).waitFor();
  await page.locator('aside .ant-select-selector').click();await page.getByText('مدیر',{exact:true}).last().click();
- await portal.getByRole('button',{name:'برگشت، ضایعات و تسویه',exact:true}).click();
+ await openMaterials();
  await section.getByText('موجودی تحویل‌گرفته‌شده‌ای برای این ایستگاه در دسترس نیست.',{exact:true}).waitFor();
  await portal.getByRole('button',{name:'برگشت را دریافت کردم'}).click();await portal.getByText('تأیید ثبت شد و موجودی به‌روز شد.',{exact:true}).waitFor();
  await portal.getByText('دریافت انبار: ۱ سانتیمتر طول',{exact:true}).waitFor();

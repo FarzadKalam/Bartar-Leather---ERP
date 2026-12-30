@@ -16,6 +16,6 @@ export default function WorkerOperations(){
  {allowed.includes('orders')&&<CompanionLinkButton block href={`/production_group_orders/${o.id}?companion=1&step=2`}>انتخاب مواد و بسته‌های سفارش</CompanionLinkButton>}
  {allowed.includes('warehouse')&&<CompanionLinkButton block href={`/production_group_orders/${o.id}?companion=1&step=4`}>آماده‌سازی تحویل انبار و اسکن بسته</CompanionLinkButton>}
  </article>)}
- {!loading&&!allowed.length&&<Alert type="info" message="دسترسی سفارش‌گذاری یا آماده‌سازی تحویل انبار برای حساب شما فعال نیست. رسیدهای سپرده‌شده به شما در بخش تحویل و دریافت هستند."/>}
+ {!loading&&!allowed.length&&<Alert type="info" message="دسترسی سفارش‌گذاری یا آماده‌سازی تحویل انبار برای حساب شما فعال نیست. رسیدهای سپرده‌شده به شما در بخش ارسال و دریافت هستند."/>}
  </section>;
 }

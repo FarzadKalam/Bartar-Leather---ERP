@@ -10,16 +10,17 @@ const assert = require('node:assert/strict');
     await page.goto('http://127.0.0.1:3022/?worker=1');
     await page.getByRole('button',{name:'آماده‌سازی نمونهٔ موبایل'}).click();
     const portal=page.locator('.worker-app');
+    const tab=name=>portal.getByRole('navigation').getByRole('button',{name,exact:true});
     async function actor(name) {
       await page.getByRole('combobox',{name:'حساب آزمایشی'}).press('ArrowDown');
       await page.locator('.ant-select-dropdown:visible').getByText(name,{exact:true}).click();
-      await portal.getByRole('heading',{name:`سلام ${name}`,exact:true}).waitFor();
+      await portal.getByRole('heading',{name:`سلام، ${name}`,exact:true}).waitFor();
     }
     async function state() {
       return (await (await page.request.post('http://127.0.0.1:3022/api/state',{data:{}})).json()).data;
     }
+    await tab('ارسال (۱)').click();
     const initial=await state();
-    await portal.getByText('تحویل (۱)',{exact:true}).click();
     await portal.getByRole('button',{name:'مشاهدهٔ رسید و تحویل'}).click();
     assert.equal(await portal.locator('.worker-line').count(),3);
     assert.equal(await portal.locator('input').count(),0,'full delivery needs no quantity entry');
@@ -31,10 +32,11 @@ const assert = require('node:assert/strict');
     await portal.getByRole('button',{name:'مقادیر بالا را تحویل دادم'}).click();
     await portal.getByText('تحویل شما ثبت شد؛ منتظر تأیید گیرنده است.',{exact:true}).waitFor();
     await actor('تحویل‌گیرنده');
-    await portal.getByTitle('کارهای من',{exact:true}).click();
-    await portal.getByRole('heading',{name:'برش اول',exact:true}).waitFor();
-    assert.equal(await portal.getByText('کار محرمانه کاربر دیگر',{exact:true}).count(),0);
-    await portal.getByText('دریافت (۱)',{exact:true}).click();
+    await tab('کارهای من').click();
+    await portal.locator(`button[data-worker-task="${initial.ids.task}"]`).waitFor();
+    assert.match(await portal.innerText(),/برش اول/);
+    assert.doesNotMatch(await portal.innerText(),/کار محرمانه کاربر دیگر/);
+    await tab('دریافت (۱)').click();
     await portal.getByRole('button',{name:'مشاهدهٔ رسید و دریافت'}).click();
     await page.mouse.wheel(0,450);
     await page.waitForFunction(()=>window.scrollY>0);
@@ -75,11 +77,12 @@ const assert = require('node:assert/strict');
     current=await state();assert.equal(Number(current.stage),1200+5+8);assert.deepEqual(current.totals,initial.totals);
     await portal.getByText('دریافتی در انتظار شما نیست.',{exact:true}).waitFor();
     await actor('کاربر دیگر');
+    await tab('دریافت').click();
     await portal.getByText('دریافتی در انتظار شما نیست.',{exact:true}).waitFor();
     assert.equal(await portal.getByRole('button',{name:'مشاهدهٔ رسید و دریافت'}).count(),0);
     assert.equal(/[0-9a-f]{8}-[0-9a-f-]{27,}/i.test(await portal.innerText()),false);
     assert.deepEqual(errors,[]);
-    await actor('تحویل‌گیرنده');await portal.getByTitle('کارهای من',{exact:true}).click();
+    await actor('تحویل‌گیرنده');await tab('کارهای من').click();
     await page.screenshot({path:'.tmp-tests/worker-mobile-tasks.png',fullPage:true});
     console.log('PASS mobile browser: 320/390px layout, own tasks, one-click send, Persian discrepancy, full remainder, offline guard, lost-response retry, no duplicate stock and no unrelated receipts.');
   } catch(error) {

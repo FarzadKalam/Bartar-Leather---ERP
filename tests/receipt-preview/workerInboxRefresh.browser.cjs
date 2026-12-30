@@ -30,8 +30,9 @@ const receipt = (number, product_name) => ({
     await page.getByRole('button',{name:'نمونهٔ گردش کار تولید',exact:true}).click();
     const portal=page.locator('.worker-app');
     const button=name=>portal.getByRole('button',{name,exact:true});
-    await portal.getByRole('heading',{name:'سلام مسئول لیزر',exact:true}).waitFor();
-    await portal.getByText('دریافت (۰)',{exact:true}).click();
+    await portal.getByRole('heading',{name:'سلام، مسئول لیزر',exact:true}).waitFor();
+    const tab=name=>portal.getByRole('navigation').getByRole('button',{name,exact:true});
+    await tab('دریافت').click();
     await portal.getByText('دریافتی در انتظار شما نیست.',{exact:true}).waitFor();
 
     // Two deliveries from another device, first on reconnect and then during normal polling.
@@ -39,9 +40,11 @@ const receipt = (number, product_name) => ({
     receipts=[receipt(42,'فوم')];
     await page.evaluate(()=>window.dispatchEvent(new Event('online')));
     await portal.getByText('رسید ۴۲',{exact:true}).waitFor();
+    await tab('دریافت (۱)').waitFor();
     receipts=[...receipts,receipt(43,'قدک')];
     await page.clock.fastForward(46000);
     await portal.getByText('رسید ۴۲، ۴۳',{exact:true}).waitFor();
+    await tab('دریافت (۲)').waitFor();
     const open=button('مشاهدهٔ رسید و دریافت');
     assert.equal(await open.count(),1,'both items are grouped in one card');
     await open.click();

@@ -8,12 +8,15 @@ const assert=require('node:assert/strict');
   await page.goto('http://127.0.0.1:3022/?worker=1');
   await page.getByRole('button',{name:'نمونهٔ گردش کار تولید',exact:true}).click();
   const portal=page.locator('.worker-app');
-  async function actor(label){await page.getByRole('combobox',{name:'حساب آزمایشی'}).press('ArrowDown');await page.locator('.ant-select-dropdown:visible').getByText(label,{exact:true}).click();await portal.getByRole('heading',{name:`سلام ${label}`,exact:true}).waitFor();}
-  async function work(){await portal.getByTitle('کارهای من',{exact:true}).click();await portal.getByRole('button',{name:'انجام کار و تحویل بعدی',exact:true}).click();await portal.getByText('تعداد موردنیاز این کار: ۷ محصول',{exact:true}).waitFor();}
+  const tab=name=>portal.getByRole('navigation').getByRole('button',{name,exact:true});
+  const button=name=>portal.getByRole('button',{name,exact:true});
+  const review=portal.getByRole('region',{name:'مرور تحویل',exact:true});
+  async function actor(label){await page.getByRole('combobox',{name:'حساب آزمایشی'}).press('ArrowDown');await page.locator('.ant-select-dropdown:visible').getByText(label,{exact:true}).click();await portal.getByRole('heading',{name:`سلام، ${label}`,exact:true}).waitFor();}
+  async function work(){await tab('کارهای من').click();await portal.locator('button[data-worker-task]').click();await portal.getByText('تعداد موردنیاز این کار: ۷ محصول',{exact:true}).waitFor();}
   async function fill(){await portal.getByRole('button',{name:'همهٔ مانده طبق سفارش آماده است',exact:true}).click();}
-  async function send(){await portal.getByRole('button',{name:'انجام شد و تحویل دادم',exact:true}).click();await portal.getByText('کار و تحویل ثبت شد.',{exact:false}).waitFor();}
-  async function receive(count){await portal.getByTitle(`دریافت (${count})`,{exact:true}).click();await portal.getByRole('button',{name:'مشاهدهٔ رسید و دریافت',exact:true}).first().click();await portal.getByRole('button',{name:'کامل تحویل گرفتم',exact:true}).click();await portal.getByText('دریافت شما ثبت شد.',{exact:true}).waitFor();}
-  await portal.getByRole('heading',{name:'سلام مسئول لیزر',exact:true}).waitFor();await work();
+  async function send(){await button('مرور تحویل').click();await button('انجام شد و تحویل دادم').click();await portal.getByText('کار و تحویل ثبت شد.',{exact:false}).waitFor();}
+  async function receive(count){await tab(`دریافت (${count})`).click();await button('مشاهدهٔ رسید و دریافت').first().click();await button('کامل تحویل گرفتم').click();await portal.getByText('دریافت شما ثبت شد.',{exact:true}).waitFor();}
+  await portal.getByRole('heading',{name:'سلام، مسئول لیزر',exact:true}).waitFor();await work();
   assert.ok((await portal.innerText()).includes('مسئول لویس'));assert.ok((await portal.innerText()).includes('مسئول بسته‌بندی'));
   await fill();assert.equal(await portal.getByRole('spinbutton',{name:'آمادهٔ تحویل CH1',exact:true}).inputValue(),'۱۴');assert.equal(await portal.getByRole('spinbutton',{name:'آمادهٔ تحویل CH2',exact:true}).inputValue(),'۸۴');
   await page.setViewportSize({width:320,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -25,7 +28,22 @@ const assert=require('node:assert/strict');
     if(!retryKey)retryKey=body.args.command.request_key;
    }await route.continue();
   });
-  await portal.getByRole('button',{name:'انجام شد و تحویل دادم',exact:true}).click();await portal.getByRole('button',{name:'تلاش دوباره برای همین ثبت',exact:true}).click();
+  await button('یک عدد کمتر برای CH1').click();
+  await button('مرور تحویل').click();
+  const skive=review.locator('.worker-review-destination').filter({hasText:'مسئول لویس'});
+  const packing=review.locator('.worker-review-destination').filter({hasText:'مسئول بسته‌بندی'});
+  await skive.getByText('۱۳ عدد',{exact:true}).waitFor();
+  await packing.getByText('۸۴ عدد',{exact:true}).waitFor();
+  assert.match(await skive.innerText(),/CH1/);
+  assert.match(await packing.innerText(),/CH2/);
+  await button('ویرایش مقدارها').click();
+  assert.equal(await portal.getByRole('spinbutton',{name:'آمادهٔ تحویل CH1',exact:true}).inputValue(),'۱۳');
+  await button('یک عدد بیشتر برای CH1').click();
+  await button('مرور تحویل').click();
+  await skive.getByText('۱۴ عدد',{exact:true}).waitFor();
+  await packing.getByText('۸۴ عدد',{exact:true}).waitFor();
+  assert.equal(firstKey,undefined,'reviewing and editing must not send any output');
+  await button('انجام شد و تحویل دادم').click();await button('تلاش دوباره برای همین ثبت').click();
   await portal.getByText('کار و تحویل ثبت شد.',{exact:false}).waitFor();assert.equal(firstKey,retryKey);
   await portal.getByText('مجموعهٔ کامل ارسال‌شده: ۷ از ۷',{exact:true}).waitFor();
   await actor('مسئول لویس');await receive('۱');await work();await fill();await send();

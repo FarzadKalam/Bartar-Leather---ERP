@@ -5,9 +5,11 @@ import { Alert, Button, Select } from 'antd';
 import WorkerPortalView, { type WorkerGateway } from '../../components/worker/WorkerPortalView';
 import { api, setActor } from './client';
 import { receiptError } from '../../utils/productionReceipts';
+import { workerHomeGateway } from '../../utils/workerHomeData';
 
 const deliveryPreview=new URLSearchParams(location.search).has('delivery');
 const gateway: WorkerGateway = {
+  home:new URLSearchParams(location.search).has('homePreview')?workerHomeGateway('preview'):undefined,
   receiptSupply:deliveryPreview?receiptSupplyGateway:undefined,
   async submitBatch(commands,operation){const r=await api('rpc',{name:'production_receipt_batch',args:{commands,operation}});if(r.error)throw receiptError(r.error);},
   async loadHistory(page) {const r=await api('rpc',{name:'my_worker_history',args:{page_number:page}});if(r.error)throw new Error(r.error.message);return r.data;},
@@ -62,6 +64,6 @@ function WorkerFixture() {
       {ready && <Select aria-label="حساب آزمایشی" value={actor} style={{ width:170 }} onChange={value=>{setActor(value);selectActor(value);}}
         options={flow?[{value:'sender',label:'برش‌کار'},{value:'receiver',label:'مسئول لیزر'},{value:'skiver',label:'مسئول لویس'},{value:'packer',label:'مسئول بسته‌بندی'}]:[{value:'sender',label:'انباردار'},{value:'receiver',label:'تحویل‌گیرنده'},{value:'other',label:'کاربر دیگر'},{value:'admin',label:'مدیر'}]} />}
     </aside>
-    {ready && <WorkerPortalView key={`${revision}:${actor}`} gateway={supply||deliveryPreview?supplyGateway:gateway} initialTab={flow||supply?'tasks':'receive'} />}
+    {ready && <WorkerPortalView key={`${revision}:${actor}`} gateway={supply||deliveryPreview?supplyGateway:gateway} />}
   </>;
 }

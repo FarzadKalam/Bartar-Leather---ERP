@@ -2,7 +2,9 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');const asse
 (async()=>{const browser=await chromium.launch({headless:true,executablePath:process.env.TEST_BROWSER_PATH});try{const page=await browser.newPage({viewport:{width:390,height:844}});
 await page.route('**/api/rpc',async r=>{if(r.request().postDataJSON().name==='mobile_operations_permissions')return r.fulfill({json:{data:['orders','warehouse']}});await r.continue();});
 await page.route('**/api/query',async r=>{if(r.request().postDataJSON().table==='production_group_orders')return r.fulfill({json:{data:[{id:'order-test',name:'بایگان تست سفارش',status:'pending'}]}});await r.continue();});
-await page.goto('http://127.0.0.1:3022/?worker=1');await page.getByRole('button',{name:'آماده‌سازی نمونهٔ موبایل'}).click();await page.getByRole('button',{name:'سفارش‌گذاری و تحویل انبار',exact:true}).click();
+await page.goto('http://127.0.0.1:3022/?worker=1');await page.getByRole('button',{name:'آماده‌سازی نمونهٔ موبایل'}).click();
+await page.getByRole('navigation').getByRole('button',{name:'خدمات',exact:true}).click();
+await page.getByRole('button',{name:'سفارش‌گذاری و تحویل انبار',exact:true}).click();
 const section=page.getByRole('region',{name:'سفارش و تحویل انبار'});await section.getByText('بایگان تست سفارش').waitFor();
 assert.equal(await section.getByRole('link',{name:'سفارش جدید از شناسنامه'}).getAttribute('href'),'/production_group_orders/create?companion=1');
 assert.equal(await section.getByRole('link',{name:'آماده‌سازی تحویل انبار و اسکن بسته'}).getAttribute('href'),'/production_group_orders/order-test?companion=1&step=4');

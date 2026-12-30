@@ -1,7 +1,7 @@
 const{chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');const assert=require('node:assert/strict');
 (async()=>{const browser=await chromium.launch({headless:true,executablePath:process.env.TEST_BROWSER_PATH||undefined});const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});page.setDefaultTimeout(15000);const errors=[];page.on('pageerror',e=>errors.push(e.message));try{
  await page.goto('http://127.0.0.1:3022/?worker=1');await page.getByRole('button',{name:'نمونهٔ ماندهٔ مواد در خط'}).click();
- const portal=page.locator('.worker-app');await portal.getByRole('button',{name:'انجام کار و تحویل بعدی'}).click();
+ const portal=page.locator('.worker-app');await portal.locator('button[data-worker-task]').click();
  await portal.getByText('کسری برای درخواست از انبار: ۸ سانتیمتر طول',{exact:true}).waitFor();
  await portal.locator('.worker-stock summary').first().click();
  await portal.getByText('موجودی مواد اولیه برای این سفارش در این مرحله ثبت نشده است.',{exact:true}).waitFor();

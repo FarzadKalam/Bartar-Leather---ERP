@@ -3,9 +3,9 @@ import type { StageSupplyItem } from '../../utils/stageSupply';
 import type { WorkerOutputRow, WorkerTaskContext } from '../../utils/workerTask';
 import { workerNumber } from '../../utils/workerPortal';
 
-export function TaskIdentity({ context }: { context: WorkerTaskContext }) {
+export function TaskIdentity({ context, orderCode, compact }: { context: WorkerTaskContext; orderCode?: string; compact?: boolean }) {
   const receipts = context.receipts.filter(r => r.order_id === context.orderId && !r.returned_at && r.status !== 'cancelled');
-  const code = receipts.find(r => r.order_code)?.order_code;
+  const code = receipts.find(r => r.order_code)?.order_code || orderCode;
   const incoming = receipts.filter(r => r.destination_task_id === context.task.id);
   const numbers = (status: 'received' | 'partial') => incoming
     .filter(r => r.status === status).map(r => r.number).sort((a, b) => a - b).map(workerNumber).join('، ');
@@ -14,13 +14,13 @@ export function TaskIdentity({ context }: { context: WorkerTaskContext }) {
   return <div className="worker-task-identity">
     <h2>{context.task.name}</h2>
     <p><strong>{context.orderName}</strong>{code && <> · <bdi dir="ltr">{code}</bdi></>}</p>
-    {received && <p>رسیدهای دریافت‌شده در این مرحله · <strong>{received}</strong></p>}
-    {partial && <p>دریافت بخشی از اقلام · <strong>{partial}</strong></p>}
-    {!received && !partial && <p>برای این مرحله از سفارش هنوز دریافتی ثبت نشده است.</p>}
+    {!compact && received && <p>رسیدهای دریافت‌شده در این مرحله · <strong>{received}</strong></p>}
+    {!compact && partial && <p>دریافت بخشی از اقلام · <strong>{partial}</strong></p>}
+    {!compact && !received && !partial && <p>برای این مرحله از سفارش هنوز دریافتی ثبت نشده است.</p>}
   </div>;
 }
 
-function partName(row: WorkerOutputRow) {
+export function partName(row: WorkerOutputRow) {
   if (!row.routeCode || row.name?.includes(row.routeCode)) return row.name || row.routeCode || 'قطعهٔ بدون نام';
   return [row.routeCode, row.name].filter(Boolean).join(' ');
 }

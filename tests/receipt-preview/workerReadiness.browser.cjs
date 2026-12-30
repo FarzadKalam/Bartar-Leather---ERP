@@ -76,10 +76,11 @@ function context(state) {
     const button=name=>portal.getByRole('button',{name,exact:true});
     const input=code=>portal.getByRole('spinbutton',{name:'آمادهٔ تحویل '+code,exact:true});
     const all=button('همهٔ مانده طبق سفارش آماده است');
+    const review=button('مرور تحویل');
     const submit=button('انجام شد و تحویل دادم');
     const issues=portal.locator('.worker-task-issues');
     const checkWidth=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-    await button('انجام کار و تحویل بعدی').click();
+    await portal.locator(`button[data-worker-task="${task.id}"]`).click();
     const identity=portal.locator('.worker-task-identity');
     const title=await identity.innerText();
     assert.ok(title.includes(order.order_name) && title.includes(order.order_code));
@@ -98,7 +99,8 @@ function context(state) {
     assert.match(await unselected.innerText(),/FO1،\s*FO2/);
     assert.match(initial,/پیدا نشد/);
     assert.ok(await issues.evaluate(el=>!!(el.compareDocumentPosition(document.querySelector('.worker-receipt .worker-line')) & Node.DOCUMENT_POSITION_FOLLOWING)));
-    assert.ok(await all.isDisabled() && await submit.isDisabled());
+    assert.ok(await all.isDisabled() && await review.isDisabled());
+    assert.equal(await submit.count(),0);
     assert.deepEqual(submissions,[]);
     await checkWidth();
 
@@ -112,6 +114,10 @@ function context(state) {
     assert.ok(await input('FO1').isEnabled() && await input('FO2').isEnabled());
     await input('FO1').fill('2');
     await input('FO1').press('Tab');
+    await review.click();
+    await submit.waitFor();
+    await checkWidth();
+    assert.deepEqual(submissions,[]);
     await submit.click();
     await portal.getByText(/توقف آزمایشی ارسال/).waitFor();
     assert.deepEqual(submissions,[[{route_id:'route-FO1',quantity:2}]]);
@@ -123,9 +129,35 @@ function context(state) {
     await supply.waitFor({state:'hidden'});
     await all.click();
     for(const code of codes) assert.equal(await input(code).inputValue(),'۱۰');
-    assert.ok(await submit.isEnabled());
+    assert.ok(await review.isEnabled());
+    assert.equal(await submit.count(),0);
     assert.equal(submissions.length,1);
     await checkWidth();
+
+    // Filling other rows cannot overwrite a partial amount or an explicit zero.
+    await button('تازه‌سازی کار').click();
+    await all.waitFor();
+    await input('FO1').fill('۳');
+    await input('FO1').blur();
+    await button('یک عدد بیشتر برای FO2').click();
+    await button('یک عدد کمتر برای FO2').click();
+    await button('تکمیل ردیف‌های واردنشده با ماندهٔ سفارش').click();
+    assert.equal(await input('FO1').inputValue(),'۳');
+    assert.equal(await input('FO2').inputValue(),'۰');
+    assert.equal(await input('GH1').inputValue(),'۱۰');
+    await review.click();
+    const reviewed=portal.getByRole('region',{name:'مرور تحویل',exact:true});
+    const parts=reviewed.locator('article');
+    await reviewed.waitFor();
+    assert.equal(await parts.count(),2);
+    assert.equal(await parts.filter({hasText:'FO2'}).count(),0);
+    await parts.filter({hasText:'FO1'}).getByText('۳ عدد',{exact:true}).waitFor();
+    await parts.filter({hasText:'GH1'}).getByText('۱۰ عدد',{exact:true}).waitFor();
+    await button('ویرایش مقدارها').click();
+    await button('انتخاب کل ماندهٔ FO1').click();
+    assert.equal(await input('FO1').inputValue(),'۱۰');
+    assert.equal(await input('FO2').inputValue(),'۰');
+    assert.equal(submissions.length,1,'review, edit and row fill are local only');
 
     state='mixed';
     await button('تازه‌سازی کار').click();
@@ -149,6 +181,9 @@ function context(state) {
     await all.click();
     assert.equal(await input('GH1').inputValue(),'۳','ten needed less six shipped and one draft');
     await checkWidth();
+    await review.click();
+    await submit.waitFor();
+    assert.equal(submissions.length,1);
     await submit.click();
     await portal.getByText(/توقف آزمایشی ارسال/).waitFor();
     assert.deepEqual(submissions[1],[{route_id:'route-GH1',quantity:3}]);
@@ -163,7 +198,7 @@ function context(state) {
     await button('تازه‌سازی کار').click();
     await portal.getByText('مجموعهٔ کامل ارسال‌شده: ۱۰ از ۱۰',{exact:true}).waitFor();
     assert.equal(await portal.getByRole('spinbutton',{name:/^آمادهٔ تحویل /}).count(),0);
-    assert.equal(await submit.count()+await all.count()+await drafts.count(),0);
+    assert.equal(await submit.count()+await review.count()+await all.count()+await drafts.count(),0);
     assert.equal(submissions.length,2);
     await checkWidth();
     assert.deepEqual(errors,[]);
