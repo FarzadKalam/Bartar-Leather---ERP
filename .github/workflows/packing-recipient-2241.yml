@@ -41,7 +41,7 @@ jobs:
           node --input-type=module <<'JS'
           import { readFileSync, writeFileSync } from 'node:fs';
           import assert from 'node:assert/strict';
-          const expected = {"ORIGINAL_SHA":"ccd75c05f4313dd5ca6b6605b7f82e229326fa70783070667184058e0dcaabae","NEW_SHA":"759a3b6dd8942c67169332bbd504453d6a8fcd8c5a4d399997bf828cdeae68f2","SCOPE_SHA":"710c0bc263e1476a4da702b71294ea7bd088e027681d2222aff9ef2fa7798da2","DETAIL_SHA":"8dcafdc40a5bfac6f35050bfaef578d5b6bceabc064cdd0a90950a44aa3374b0"};
+          const expected = {"ORIGINAL_SHA":"ccd75c05f4313dd5ca6b6605b7f82e229326fa70783070667184058e0dcaabae","NEW_SHA":"759a3b6dd8942c67169332bbd504453d6a8fcd8c5a4d399997bf828cdeae68f2","SCOPE_SHA":"710c0bc263e1476a4da702b71294ea7bd088e027681d2222aff9ef2fa7798da2","DETAIL_SHA":"0768179991d121037c922ea14b2329822a027ad30dea836d33df5466aaba866d"};
           let sql = readFileSync('operations/packing-recipient.sql','utf8').trim();
           for (const [key,value] of Object.entries(expected)) {
             assert.match(value,/^[0-9a-f]{64}$/);

@@ -41,17 +41,20 @@ async function seed() {
     SELECT gen_random_uuid(),n,$1,CASE WHEN n=85 THEN NULL ELSE $2::uuid END,$3,'sent',1,$4,NULL,NULL,gen_random_uuid()
     FROM unnest($5::bigint[]) n`,[order,otherTask,task,original,numbers]);
   await db.query(`INSERT INTO production_receipt_lines
-    SELECT gen_random_uuid(),id,0,$1,gen_random_uuid(),NULL,10.00,gen_random_uuid(),'عدد',gen_random_uuid(),gen_random_uuid() FROM production_receipts
+    SELECT gen_random_uuid(),id,0,$1,gen_random_uuid(),NULL,
+      CASE WHEN number=133 THEN 12.1234567890123456789012345600 ELSE 10.00 END,
+      gen_random_uuid(),'عدد',gen_random_uuid(),gen_random_uuid() FROM production_receipts
     CROSS JOIN LATERAL generate_series(1,CASE WHEN number=85 THEN 4 WHEN number BETWEEN 127 AND 132 THEN 2 ELSE 1 END) x`,[shelf]);
   await db.exec(`
     INSERT INTO production_receipt_events SELECT gen_random_uuid(),id,'send' FROM production_receipts;
     INSERT INTO stock_transfers SELECT gen_random_uuid(),id,'send' FROM production_receipt_lines;
     INSERT INTO product_inventory SELECT gen_random_uuid(),transit_bundle_id,sent,product_id FROM production_receipt_lines;
   `);
-  const details=(await db.query(`SELECT h.number,h.id,h.sender_id,h.source_task_id,l.id AS line_id,l.product_id,l.sent,
+  const details=(await db.query(`SELECT h.number,h.id,h.sender_id,h.source_task_id,l.id AS line_id,l.product_id,l.sent::text,
       l.unit,l.source_shelf_id,l.source_bundle_id,l.transit_bundle_id
       FROM production_receipts h JOIN production_receipt_lines l ON h.id=l.receipt_id ORDER BY h.number,l.id`)).rows;
-  const fingerprint=sha(details.map(l=>[l.number,l.id,l.sender_id,l.source_task_id,l.line_id,l.product_id,Number(l.sent),
+  const canonical=s=>s.includes('.')?s.replace(/0+$/,'').replace(/\.$/,''):s;
+  const fingerprint=sha(details.map(l=>[l.number,l.id,l.sender_id,l.source_task_id,l.line_id,l.product_id,canonical(l.sent),
     l.unit,l.source_shelf_id,l.source_bundle_id,l.transit_bundle_id].join(':')).join('|'));
   repair=prepared.replaceAll('{{DETAIL_SHA}}',fingerprint);
 }
@@ -122,6 +125,7 @@ try {
   await checkRejected('wrong receipt set of equal size','UPDATE production_receipts SET number=999 WHERE number=133');
   await checkRejected('different order, task or shelf',null,sql=>sql.replaceAll(substitutions['{{SCOPE_SHA}}'],sha(randomUUID())));
   await checkRejected('changed delivery quantity','UPDATE production_receipt_lines SET sent=11',undefined,/REPAIR_FINGERPRINT/);
+  await checkRejected('sub-machine precision change','UPDATE production_receipt_lines SET sent=sent+1e-30',undefined,/REPAIR_FINGERPRINT/);
   await checkRejected('changed transit quantity','UPDATE product_inventory SET stock=9',undefined,/REPAIR_HISTORY_CHANGED/);
   await checkRejected('missing movement type','UPDATE stock_transfers SET receipt_phase=NULL',undefined,/REPAIR_HISTORY_CHANGED/);
   await checkRejected('recipient cannot see receipts',`CREATE OR REPLACE FUNCTION my_worker_task(uuid) RETURNS jsonb LANGUAGE sql STABLE AS $$
