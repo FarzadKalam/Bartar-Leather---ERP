@@ -46,4 +46,7 @@ if ! timeout 65s docker exec -i "$db" psql -X -U postgres -d postgres -v ON_ERRO
   exit 1
 fi
 grep -Fxq 'COMMIT' result.log
+if grep -Fq 'REPAIR_SYSTEM_MODTIME' result.log; then
+  echo 'REPAIR_STAGE=task audit trigger recorded a system edit'
+fi
 echo 'REPAIR_STAGE=committed 1 task 15 recipients. original guard restored. inventory history and both inbox views verified'

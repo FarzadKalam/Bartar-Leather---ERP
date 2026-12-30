@@ -128,6 +128,27 @@ try {
   await checkRejected('sub-machine precision change','UPDATE production_receipt_lines SET sent=sent+1e-30',undefined,/REPAIR_FINGERPRINT/);
   await checkRejected('changed transit quantity','UPDATE product_inventory SET stock=9',undefined,/REPAIR_HISTORY_CHANGED/);
   await checkRejected('missing movement type','UPDATE stock_transfers SET receipt_phase=NULL',undefined,/REPAIR_HISTORY_CHANGED/);
+  await db.exec(`
+    ALTER TABLE tasks ADD COLUMN updated_by uuid DEFAULT gen_random_uuid(), ADD COLUMN updated_at timestamptz DEFAULT now();
+    CREATE FUNCTION public.update_updated_at_column() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN NEW.updated_at=now(); NEW.updated_by=auth.uid(); RETURN NEW; END $$;
+    CREATE TRIGGER update_tasks_modtime BEFORE UPDATE ON tasks FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
+  `);
+  await seed();
+  const prior=await snapshot();
+  await db.exec(repair);
+  const after=await snapshot();
+  const changedTask=after.tasks.find(t=>t.id===task);
+  assert.equal(changedTask.assignee_id,replacement);
+  assert.ok(prior.tasks.find(t=>t.id===task).updated_by);
+  assert.equal(changedTask.updated_by,null);
+  assert.equal((await db.query('SELECT auth.uid() AS actor')).rows[0].actor,null);
+  assert.deepEqual(after.tasks.find(t=>t.id===otherTask),prior.tasks.find(t=>t.id===otherTask));
+  await checkGuard(original);
+  await checkRejected('unexpected attribution',null,
+    sql=>sql.replace('UPDATE tasks SET assignee_id=next_id', "PERFORM set_config('request.jwt.claim.sub',next_id::text,true); UPDATE tasks SET assignee_id=next_id"),
+    /REPAIR_AUDIT_UNEXPECTED/);
+  await checkRejected('unexpected task change',null,sql=>sql.replace('SET assignee_id=next_id',"SET assignee_id=next_id,status='done'"),/REPAIR_TASK_FIELDS/);
   await checkRejected('recipient cannot see receipts',`CREATE OR REPLACE FUNCTION my_worker_task(uuid) RETURNS jsonb LANGUAGE sql STABLE AS $$
       SELECT jsonb_build_object('task',to_jsonb(t),'canSubmit',true,'receipts','[]'::jsonb)
         FROM tasks t WHERE id=$1 AND assignee_id=auth.uid() $$`,undefined,/REPAIR_INBOX/);

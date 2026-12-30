@@ -19,6 +19,8 @@ DECLARE
   items uuid[];
   original_trigger text;
   before_task jsonb;
+  after_task jsonb;
+  original_order jsonb;
   before_docs jsonb;
   before_lines jsonb;
   before_events jsonb;
@@ -40,9 +42,9 @@ BEGIN
     WHERE t.name='بسته‌بندی' AND o.status='in_progress' AND NOT coalesce(o.production_on_hold,false)
       AND encode(sha256(convert_to(o.id::text||':'||t.id::text||':'||t.production_shelf_id::text,'UTF8')),'hex')=scope_hash
     FOR UPDATE OF o;
-  IF NOT EXISTS (SELECT 1 FROM production_orders WHERE id=order_key AND production_revision=65)
-    THEN RAISE EXCEPTION 'REPAIR_ORDER_CHANGED'; END IF;
-  SELECT to_jsonb(t)-'assignee_id'-'updated_at' INTO STRICT before_task FROM tasks t
+  SELECT to_jsonb(o) INTO original_order FROM production_orders o WHERE id=order_key AND production_revision=65;
+  IF original_order IS NULL THEN RAISE EXCEPTION 'REPAIR_ORDER_CHANGED'; END IF;
+  SELECT to_jsonb(t)-'assignee_id' INTO STRICT before_task FROM tasks t
     WHERE t.id=task_key AND t.status='todo' AND t.related_production_order=order_key
       AND assignee_id=previous_id AND assignee_type='user' AND assignee_role_id IS NULL
       AND production_shelf_id=shelf_key FOR UPDATE;
@@ -111,16 +113,35 @@ BEGIN
     WHERE id=ANY(docs) AND order_id=order_key AND destination_task_id=task_key
       AND status='sent' AND returned_at IS NULL AND receiver_id=previous_id AND revision=1;
   GET DIAGNOSTICS changed = ROW_COUNT;
-  IF changed<>15 OR (SELECT to_jsonb(t)-'assignee_id'-'updated_at' FROM tasks t
-         WHERE id=task_key AND assignee_id=next_id) IS DISTINCT FROM before_task
-      OR (SELECT jsonb_agg(to_jsonb(h)-'receiver_id'-'revision' ORDER BY number) FROM production_receipts h
+  IF changed<>15 THEN RAISE EXCEPTION 'REPAIR_RECEIPT_COUNT'; END IF;
+  SELECT to_jsonb(t)-'assignee_id' INTO STRICT after_task FROM tasks t WHERE id=task_key AND assignee_id=next_id;
+  -- Standard ERP edit metadata is maintained solely by the existing trigger.
+  -- A system operation has no user identity. Never attribute it to either worker.
+  IF after_task->'updated_by' IS DISTINCT FROM before_task->'updated_by' THEN
+    IF auth.uid() IS NOT NULL OR after_task->'updated_by' IS DISTINCT FROM 'null'::jsonb
+        OR (after_task->>'updated_at')::timestamptz IS DISTINCT FROM transaction_timestamp()
+        OR NOT EXISTS (SELECT 1 FROM pg_trigger g JOIN pg_proc p ON p.oid=g.tgfoid
+             WHERE g.tgrelid='public.tasks'::regclass AND g.tgenabled='O' AND g.tgtype=19
+               AND p.proname='update_updated_at_column' AND p.pronamespace='public'::regnamespace)
+      THEN RAISE EXCEPTION 'REPAIR_AUDIT_UNEXPECTED'; END IF;
+    RAISE NOTICE 'REPAIR_SYSTEM_MODTIME';
+  END IF;
+  IF after_task-'updated_at'-'updated_by' IS DISTINCT FROM before_task-'updated_at'-'updated_by'
+    THEN RAISE EXCEPTION 'REPAIR_TASK_FIELDS'; END IF;
+  IF (SELECT to_jsonb(o) FROM production_orders o WHERE id=order_key) IS DISTINCT FROM original_order
+    THEN RAISE EXCEPTION 'REPAIR_ORDER_FIELDS'; END IF;
+  IF (SELECT jsonb_agg(to_jsonb(h)-'receiver_id'-'revision' ORDER BY number) FROM production_receipts h
          WHERE destination_task_id=task_key AND receiver_id=next_id AND revision=2) IS DISTINCT FROM before_docs
-      OR (SELECT jsonb_agg(to_jsonb(l) ORDER BY id) FROM production_receipt_lines l WHERE receipt_id=ANY(docs)) IS DISTINCT FROM before_lines
-      OR (SELECT jsonb_agg(to_jsonb(e) ORDER BY id) FROM production_receipt_events e WHERE receipt_id=ANY(docs)) IS DISTINCT FROM before_events
-      OR (SELECT jsonb_agg(to_jsonb(m) ORDER BY id) FROM stock_transfers m WHERE receipt_line_id=ANY(items)) IS DISTINCT FROM before_moves
-      OR (SELECT jsonb_agg(to_jsonb(i) ORDER BY id) FROM product_inventory i
+    THEN RAISE EXCEPTION 'REPAIR_DOC_FIELDS'; END IF;
+  IF (SELECT jsonb_agg(to_jsonb(l) ORDER BY id) FROM production_receipt_lines l WHERE receipt_id=ANY(docs)) IS DISTINCT FROM before_lines
+    THEN RAISE EXCEPTION 'REPAIR_LINE_FIELDS'; END IF;
+  IF (SELECT jsonb_agg(to_jsonb(e) ORDER BY id) FROM production_receipt_events e WHERE receipt_id=ANY(docs)) IS DISTINCT FROM before_events
+    THEN RAISE EXCEPTION 'REPAIR_EVENT_FIELDS'; END IF;
+  IF (SELECT jsonb_agg(to_jsonb(m) ORDER BY id) FROM stock_transfers m WHERE receipt_line_id=ANY(items)) IS DISTINCT FROM before_moves
+    THEN RAISE EXCEPTION 'REPAIR_MOVEMENT_FIELDS'; END IF;
+  IF (SELECT jsonb_agg(to_jsonb(i) ORDER BY id) FROM product_inventory i
           WHERE bundle_id IN (SELECT transit_bundle_id FROM production_receipt_lines WHERE id=ANY(items))) IS DISTINCT FROM before_transit
-    THEN RAISE EXCEPTION 'REPAIR_POSTCONDITION'; END IF;
+    THEN RAISE EXCEPTION 'REPAIR_STOCK_FIELDS'; END IF;
 
   -- Exercise the two read-only app projections in the recipient's transaction-local
   -- context. There are no writes after this point and no credentials are issued.
