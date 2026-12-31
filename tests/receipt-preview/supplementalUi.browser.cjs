@@ -62,6 +62,7 @@ let manager=false, workspaceLoads=0, timeoutOnce=true;
     const width=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'mobile overflow');
     async function choose(name,pattern) {
       const select=portal.getByRole('combobox',{name,exact:true});
+      await select.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
       await select.press('ArrowDown');
       await page.locator('.ant-select-dropdown:visible').getByText(pattern).click();
     }
@@ -92,7 +93,11 @@ let manager=false, workspaceLoads=0, timeoutOnce=true;
     await width();
     await text('مصرف بسته 41').fill('۲٫۲۵');
     await button('مرور گزارش').click();
-    await button('ارسال برای تأیید مدیر').click();
+    const submit=button('ارسال برای تأیید مدیر');
+    await submit.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+    await submit.tap();
+    await portal.getByText(/نتیجهٔ ثبت مشخص نیست/).first().waitFor();
+    assert.equal(writes.length,1);
     await button('تکرار همان درخواست').click();
     await portal.getByText('منتظر تأیید مدیر',{exact:true}).waitFor();
     assert.equal(writes.length,2);

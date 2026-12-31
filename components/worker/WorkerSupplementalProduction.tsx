@@ -107,6 +107,7 @@ export default function WorkerSupplementalProduction({ online, taskId, back }: P
   const list=!detail && !loading && !!work;
   const decision=command && 'action' in command ? command : undefined;
   const review=command && 'inputs' in command ? command : undefined;
+  const commandLabel = uncertain?'تکرار همان درخواست':!decision?'ارسال برای تأیید مدیر':decision.action==='approve'?'ثبت قطعی تأیید':'ثبت قطعی رد';
   function leave() {
     if (!detail) return back(changed.current);
     clearForm();
@@ -169,8 +170,9 @@ export default function WorkerSupplementalProduction({ online, taskId, back }: P
         :'این گزارش بسته می‌شود. هیچ مصرف یا محصول تازه‌ای در موجودی ثبت نمی‌شود.'}/>}
     </article>}
     {command&&<div className="wh-panel grid gap-3">
-      <Button type="primary" block size="large" danger={decision?.action==='reject'} loading={writing} disabled={!online} onClick={send}>
-        {uncertain?'تکرار همان درخواست':!decision?'ارسال برای تأیید مدیر':decision.action==='approve'?'ثبت قطعی تأیید':'ثبت قطعی رد'}
+      <Button key={commandLabel} type="primary" block size="large" danger={decision?.action==='reject'}
+        aria-label={commandLabel} aria-busy={writing} loading={writing} disabled={!online||writing} onClick={send}>
+        {commandLabel}
       </Button>
       {!uncertain&&<Button disabled={writing} onClick={()=>{setCommand(undefined);top();}}>{decision?'ویرایش تصمیم':'ویرایش گزارش'}</Button>}
     </div>}

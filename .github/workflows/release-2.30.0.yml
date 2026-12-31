@@ -125,7 +125,7 @@ jobs:
     if: github.repository == 'FarzadKalam/Bartar-Leather---ERP' && github.ref == 'refs/heads/codex/release-2.30.0'
     needs: ci
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -339,8 +339,25 @@ jobs:
             echo "::error::Schema check or backup failed before upload."
             exit 1
           fi
-          if ! timeout 90 scp "${ssh_args[@]}" release.tar.gz "erp-production:$stage/release.tar.gz" >"$RUNNER_TEMP/erp-ssh/upload.log" 2>&1; then
-            echo "::error::Transfer to the inactive ERP staging directory failed."
+          # Retry only the upload, never the migration or activation. Each new
+          # stream starts at zero in the same private, inactive directory.
+          uploaded=false
+          for attempt in 1 2 3; do
+            echo "Uploading release package, attempt $attempt"
+            if timeout 240 ssh "${ssh_args[@]}" erp-production \
+                "set -eu; umask 077; cd '$stage'; cat > release-$attempt.partial; printf '%s  release-$attempt.partial\n' '$digest' | sha256sum --strict --check; mv -- release-$attempt.partial release.tar.gz" \
+                < release.tar.gz >"$RUNNER_TEMP/erp-ssh/upload.log" 2>&1; then
+              uploaded=true
+              echo "RELEASE_STAGE=inactive upload checksum verified"
+              break
+            else
+              status=$?
+              echo "::warning::Inactive upload attempt $attempt failed with status $status."
+              if (( attempt < 3 )); then sleep $((attempt*5)); fi
+            fi
+          done
+          if [[ "$uploaded" != true ]]; then
+            echo "::error::Could not verify the release archive in the inactive staging directory."
             exit 1
           fi
           if timeout 540 ssh "${ssh_args[@]}" erp-production "bash -s -- '$stage' '$digest' '$DEPLOY_PATH'" >"$RUNNER_TEMP/erp-ssh/release.log" 2>&1 <<'SH'; then
