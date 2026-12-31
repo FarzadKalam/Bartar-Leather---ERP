@@ -1,4 +1,5 @@
 import { useRef } from 'react';
+import { lineQuality } from '../../utils/productionReceiptModel';
 import { workerReceiptCommand } from '../../utils/workerPortal';
 import type { ReceiptGroup } from '../../utils/workerReceiptGroups';
 import type { WorkerGateway } from './WorkerPortalView';
@@ -22,7 +23,7 @@ export default function WorkerGroupReceipt({ group, gateway, online, canConfirm,
       const commands = group.receipts.flatMap(receipt => {
         const amounts = Object.fromEntries(receipt.lines.map(line => [line.id, command.quantities[line.id] || 0]));
         if (command.action === 'receive' && !Object.values(amounts).some(value => value > 0)) return [];
-        return [workerReceiptCommand(receipt, amounts, crypto.randomUUID())];
+        return [workerReceiptCommand(receipt, amounts, crypto.randomUUID(), lineQuality(receipt.lines, command.quality))];
       });
       retry.current = {key: command.request_key, commands};
     }

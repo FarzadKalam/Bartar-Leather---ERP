@@ -15,4 +15,7 @@ assert.equal(groupWorkerReceipts([receipts[0],{...receipts[1],destination_task_i
 assert.equal(receiptKitSummary([{...receipts[0],returned_at:'now'}],'received'),null);
 assert.equal(receiptKitSummary([{...receipts[0],kit_recipe:undefined}],'sent'),null);
 assert.equal(receiptKitSummary([{...receipts[0],lines:[{...receipts[0].lines[0],unit:'فوت مربع'}]}],'sent'),null);
+receipts[0].lines[0].quarantined=2;
+assert.equal(receiptKitSummary(receipts,'pending')?.complete,2,'do not count quarantined pieces as awaiting receipt');
+assert.equal(receiptKitSummary(receipts,'received')?.complete,0,'do not count quarantined pieces as accepted');
 console.log('PASS receipt grouping: complete kits, residual pieces, absent type, partial receipt, mixed units, returned stock, order and line isolation');

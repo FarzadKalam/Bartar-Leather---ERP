@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import { remainingReceipt, workerAction, workerDueLabel, workerReceiptCommand, workerSubmissionUncertain } from '../utils/workerPortal';
-import { receiptTotals, type ProductionReceipt } from '../utils/productionReceiptModel';
+import { isHeldReceipt, lineQuality, pendingReceiptAmount, receiptTotals, type ProductionReceipt } from '../utils/productionReceiptModel';
 import {workerTaskOutputs,workerOutputProgress,workerOutputCommand,type WorkerTaskContext} from '../utils/workerTask';
 import {homeTasks,taskSummary,workerShortcuts} from '../utils/workerHome';
 
@@ -37,6 +37,40 @@ const totals=receiptTotals(receipt.lines,command.quantities);
 assert.equal(totals.length,2); assert.equal(totals.find(t=>t.unit==='عدد')?.accepting,7);
 assert.equal(totals.find(t=>t.unit==='فوت مربع')?.accepting,2);
 assert.deepEqual(workerReceiptCommand({...receipt,status:'draft',can_send:true},{},'s').quantities,{});
+const stageReceipt: ProductionReceipt = {
+  ...receipt, source_task_id:'laser',destination_task_id:'packing',
+  lines:[{id:'f01',product_name:'فوم',unit:'قطع',sent:10,received:2,quarantined:3}],
+};
+const defect = {quantity:2,reason:'  سوختگی وسط برش  '};
+const inspected = workerReceiptCommand(stageReceipt,{f01:4},'inspect',{f01:defect});
+assert.deepEqual(inspected.quality,{f01:{quantity:2,reason:'سوختگی وسط برش'}});
+assert.deepEqual(inspected.quantities,{f01:4},'physical quantity includes defective pieces');
+assert.deepEqual(remainingReceipt(stageReceipt),{f01:5});
+assert.equal(pendingReceiptAmount({sent:0.8,received:0.1,quarantined:0.2}),0.5);
+assert.deepEqual(receiptTotals(stageReceipt.lines,inspected.quantities,inspected.quality),[
+  {unit:'قطع',sent:10,received:2,held:3,pending:5,arrived:4,defective:2,accepting:2}
+]);
+assert.equal(workerReceiptCommand(stageReceipt,{f01:2},'all',{f01:defect}).quality?.f01.quantity,2);
+assert.equal('quality' in workerReceiptCommand(stageReceipt,{f01:5},'clean',{f01:{quantity:0,reason:''}}),false);
+assert.equal('quality' in command,false,'legacy receive payloads remain unchanged');
+assert.deepEqual(lineQuality(stageReceipt.lines,{f01:defect,other:defect}),{f01:defect});
+assert.throws(()=>workerReceiptCommand(stageReceipt,{f01:5},'bad',{other:defect}));
+assert.throws(()=>workerReceiptCommand(stageReceipt,{f01:5.5},'bad'));
+assert.throws(()=>workerReceiptCommand(stageReceipt,{f01:1.5},'bad'));
+assert.throws(()=>workerReceiptCommand(stageReceipt,{f01:6},'bad'));
+assert.throws(()=>workerReceiptCommand(receipt,{lock:3},'warehouse',{lock:defect}),/بین مراحل/);
+for(const quantity of [-1,1.5,3,Infinity,NaN]) {
+  assert.throws(()=>workerReceiptCommand(stageReceipt,{f01:2},'bad',{f01:{...defect,quantity}}));
+}
+for(const reason of ['', '  داغ ', '     ', '.....']) {
+  assert.throws(()=>workerReceiptCommand(stageReceipt,{f01:2},'bad',{f01:{...defect,reason}}),/علت عیب/);
+}
+const heldReceipt = {...stageReceipt,lines:[{...stageReceipt.lines[0],quarantined:8}]};
+assert.ok(isHeldReceipt(heldReceipt));
+assert.equal(workerAction(heldReceipt),null,'manager review only, no second receipt');
+assert.throws(()=>workerReceiptCommand(heldReceipt,{f01:1},'held'));
+assert.equal(workerAction(stageReceipt),'receive');
+console.log('PASS inter-stage quality: physical, accepted, defective, pending, all defective, held-only, unit and permission checks.');
 const today=new Date(2026,10,23,12);
 assert.equal(workerDueLabel(new Date(2026,10,23).toISOString(),today),'امروز');
 assert.equal(workerDueLabel(new Date(2026,10,22).toISOString(),today),'عقب‌افتاده');
@@ -100,6 +134,13 @@ context.receipts=[{...receipt,id:'out1',source_task_id:'laser',destination_task_
  lines:[{id:'piece2',product_name:'CH2',unit:'عدد',sent:36,received:36}]}];
 outputRows=workerTaskOutputs(context).rows;assert.deepEqual(outputRows.map(r=>r.remaining),[8,48]);
 assert.deepEqual(workerOutputProgress(outputRows,7),{sentProducts:3,acceptedProducts:2});
+const inspectedTask=structuredClone(context);
+inspectedTask.receipts[0].lines[0].quarantined=2;
+const inspectedOutput=workerTaskOutputs(inspectedTask).rows[0];
+assert.equal(inspectedOutput.quarantined,2);
+assert.equal(pendingReceiptAmount(inspectedOutput),0,'held output does not await a second receipt');
+assert.equal(inspectedOutput.remaining,8,'held output must not be sent twice');
+assert.equal(inspectedOutput.received,4,'held output is not usable');
 const task={id:'laser',order_id:'o',order_name:'بایگان',name:'لیزر',quantity:7,due_date:null,status:'in_progress',on_hold:false};
 const details=taskSummary(task,context);
 assert.equal(details.action,'بررسی خروجی‌ها','multiple destinations cannot be labelled with only one of them');

@@ -1,3 +1,4 @@
+import { hasQuarantined } from './productionReceiptModel';
 import { workerAction, workerNumber, type WorkerInbox, type WorkerTask } from './workerPortal';
 import { workerOutputProgress, workerTaskOutputs, type WorkerTaskContext } from './workerTask';
 
@@ -8,7 +9,7 @@ export type WorkerAccess = {
   commerce: string[] | null;
 };
 export type WorkerOrderInfo = {code?: string; image?: string};
-export type WorkerTab = 'tasks'|'receive'|'send'|'history'|'receivedHistory'|'services'|'operations'|'commerce'|'materials'|'account';
+export type WorkerTab = 'tasks'|'receive'|'send'|'history'|'receivedHistory'|'services'|'operations'|'commerce'|'materials'|'quality'|'account';
 export type WorkerShortcut = {tab:'operations'|'commerce'|'materials'; label:string};
 export type WorkerHomeGateway = {
   loadAccess: () => Promise<WorkerAccess>;
@@ -74,6 +75,9 @@ export function taskSummary(task: WorkerTask, context: WorkerTaskContext): Worke
     if (pending.length>valid.length) return {...info,label:'بخشی از ردیف‌ها نیاز به اصلاح دارد',action:'بررسی ردیف‌ها',follow:false,tone:'issue'};
     return {...info,label:task.status==='in_progress'||rows.some(r=>r.sent>0)?'در حال انجام':'در نوبت انجام',
       action:destination?'تحویل به '+destination:'بررسی خروجی‌ها',follow:false,tone:'active'};
+  }
+  if ((!pending.length||!context.canSubmit)&&receipts.some(r=>(r.source_task_id===task.id||r.destination_task_id===task.id)&&hasQuarantined(r))) {
+    return {...info,label:'قطعه در قرنطینهٔ کیفیت',action:'بررسی رسیدها',follow:true,tone:'issue'};
   }
   if (rows.length && !pending.length && receipts.some(r=>r.source_task_id===task.id&&['sent','partial'].includes(r.status))) {
     return {...info,label:'منتظر تأیید گیرنده',action:'پیگیری ارسال',follow:true,tone:'sent'};

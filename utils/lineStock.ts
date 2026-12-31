@@ -7,12 +7,13 @@ export type LineStock = {
   warehouse_stock: number;
   line_stock: number;
   transit_stock: number;
+  quarantine_stock?: number;
   other_stock: number;
   reserved_stock: number;
   free_stock: number;
   unavailable_stock: number;
   unavailable_reasons?: Array<{shelf_name:string; reason:string; quantity:number}>;
-  shelves: Array<{ name: string; stock: number; kind: 'warehouse'|'line'|'transit'|'other'; reserved: number; free: number; unavailable: number }>;
+  shelves: Array<{ name: string; stock: number; kind: 'warehouse'|'line'|'transit'|'quarantine'|'other'; reserved: number; free: number; unavailable: number }>;
   reservations: Array<{ order_name: string|null; order_code: string|null; stage: string; reserved: number; free: number; stock: number }>;
   unit: string;
   display_unit: string;

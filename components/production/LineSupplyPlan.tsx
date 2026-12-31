@@ -81,6 +81,7 @@ function ReservationDetails({stock}:{stock:LineStock}) {
       {' · '}{row.stage} — {fmt(row.reserved)} رزرو شده است.
     </p>)}
     {unavailableDetails(stock).map((text,i)=><p key={i}>{text}</p>)}
+    {!!stock.quarantine_stock&&<p>در قرنطینهٔ کیفیت {fmt(stock.quarantine_stock)} است و تا تأیید سلامت قابل استفاده نیست.</p>}
     {stock.transit_stock>0&&<p>در راه برای همهٔ سفارش‌ها {fmt(stock.transit_stock)} است و در موجودی خط شمرده نشده است.</p>}
   </>;
 }

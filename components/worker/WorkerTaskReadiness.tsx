@@ -1,4 +1,5 @@
 import { Alert } from 'antd';
+import { hasQuarantined } from '../../utils/productionReceiptModel';
 import type { StageSupplyItem } from '../../utils/stageSupply';
 import type { WorkerOutputRow, WorkerTaskContext } from '../../utils/workerTask';
 import { workerNumber } from '../../utils/workerPortal';
@@ -8,7 +9,7 @@ export function TaskIdentity({ context, orderCode, compact }: { context: WorkerT
   const code = receipts.find(r => r.order_code)?.order_code || orderCode;
   const incoming = receipts.filter(r => r.destination_task_id === context.task.id);
   const numbers = (status: 'received' | 'partial') => incoming
-    .filter(r => r.status === status).map(r => r.number).sort((a, b) => a - b).map(workerNumber).join('، ');
+    .filter(r => r.status === status && (status !== 'partial' || r.lines.some(line => line.received > 0))).map(r => r.number).sort((a, b) => a - b).map(workerNumber).join('، ');
   const received = numbers('received');
   const partial = numbers('partial');
   return <div className="worker-task-identity">
@@ -16,7 +17,7 @@ export function TaskIdentity({ context, orderCode, compact }: { context: WorkerT
     <p><strong>{context.orderName}</strong>{code && <> · <bdi dir="ltr">{code}</bdi></>}</p>
     {!compact && received && <p>رسیدهای دریافت‌شده در این مرحله · <strong>{received}</strong></p>}
     {!compact && partial && <p>دریافت بخشی از اقلام · <strong>{partial}</strong></p>}
-    {!compact && !received && !partial && <p>برای این مرحله از سفارش هنوز دریافتی ثبت نشده است.</p>}
+    {!compact && !received && !partial && !incoming.some(hasQuarantined) && <p>برای این مرحله از سفارش هنوز دریافتی ثبت نشده است.</p>}
   </div>;
 }
 

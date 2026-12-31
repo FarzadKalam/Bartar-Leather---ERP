@@ -11,7 +11,7 @@ export type WorkerTaskContext = {
  onHold:boolean;orderComplete:boolean;canSubmit:boolean;canComplete:boolean;
 };
 export type WorkerOutputRow = {
- key:string;routeId:string;name:string;unit:string;perItem:number;planned:number;drafted:number;sent:number;received:number;remaining:number;
+ key:string;routeId:string;name:string;unit:string;perItem:number;planned:number;drafted:number;sent:number;received:number;quarantined?:number;remaining:number;
  materialName?:string;destination:WorkerStageTask|null;patternCode?:string;routeCode?:string;productId?:string;issue?:string;issues?:string[];
 };
 const round=(value:number)=>Number(value.toFixed(9));
@@ -58,23 +58,25 @@ export function workerTaskOutputs(context:WorkerTaskContext) {
     if(!destination.production_shelf_id?.trim())issues.push(`قفسهٔ مقصد در مرحلهٔ «${destination.name}» تعیین نشده است.`);
     else if(destination.production_shelf_id===context.task.production_shelf_id)issues.push('قفسهٔ مبدأ و مقصد یکسان است. مسئول تولید برای این دو مرحله قفسه‌های جدا انتخاب کند.');
    }
-   let drafted=0,sent=0,received=0;
+   let drafted=0,sent=0,received=0,quarantined=0;
    for(const receipt of receipts) {
     if(receipt.destination_task_id!==destination?.id)continue;
     if(part.patternCode) {
      for(const line of receipt.lines.filter(l=>productId&&l.pattern_code===part.patternCode&&l.product_id===productId)) {
       if(receipt.status==='draft')drafted+=Number(line.sent);else sent+=Number(line.sent);
       received+=Number(line.received);
+      quarantined+=Number(line.quarantined??0);
      }
     } else if(receipt.route_id===route.id) {
      if(receipt.status==='draft')drafted+=Number(receipt.route_quantity||0);else sent+=Number(receipt.route_quantity||0);
      received+=receipt.lines.reduce((sum,l)=>sum+Number(l.received),0);
+     quarantined+=receipt.lines.reduce((sum,l)=>sum+Number(l.quarantined??0),0);
     }
    }
    const planned=round(Number(part.perItem)*Number(context.quantity));
    if(!Number.isFinite(planned)||planned<=0)issues.push('تعداد موردنیاز در شناسنامه معتبر نیست.');
    rows.push({key:JSON.stringify([route.id,part.patternCode||'']),routeId:route.id,name:part.name,unit:part.unit,perItem:Number(part.perItem),
-    planned,drafted:round(drafted),sent:round(sent),received:round(received),remaining:round(Math.max(0,planned-drafted-sent)),destination,
+    planned,drafted:round(drafted),sent:round(sent),received:round(received),quarantined:round(quarantined),remaining:round(Math.max(0,planned-drafted-sent)),destination,
     patternCode:part.patternCode,routeCode:routeCode&&routeCode!==part.name?routeCode:undefined,
     productId,materialName:material?.product_name||route.materialName,
     issues,issue:issues.join(' ')||undefined});

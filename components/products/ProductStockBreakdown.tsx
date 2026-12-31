@@ -8,6 +8,7 @@ const locationLabels = {
   warehouse: 'انبار',
   line: 'خط تولید',
   transit: 'در راه',
+  quarantine: 'قرنطینهٔ کیفیت',
   other: 'سایر محل‌ها',
 };
 
@@ -24,6 +25,7 @@ function StockDetails({ stock }: { stock: LineStock }) {
     { label: 'موجودی خط تولید', value: stock.line_stock },
     { label: 'در راه و منتظر دریافت', value: stock.transit_stock },
   ];
+  if (stock.quarantine_stock) locations.push({ label: 'قرنطینهٔ کیفیت', value: stock.quarantine_stock });
   if (stock.other_stock) locations.push({ label: 'سایر محل‌ها', value: stock.other_stock });
   const reservedOrders = stock.reservations.filter(row => row.reserved > 0);
 

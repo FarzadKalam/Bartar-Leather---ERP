@@ -1,6 +1,6 @@
 import { supabase } from '../supabaseClient';
 import type { Command } from './productionTransaction';
-import type { ProductionReceipt } from './productionReceiptModel';
+import type { ProductionReceipt, ReceiptQuality } from './productionReceiptModel';
 import { normalizeUnitValue } from './unitConversions';
 import { operationError as receiptError } from './operationError';
 
@@ -48,9 +48,9 @@ export function listReceipts(orderIds: string[]): Promise<ProductionReceipt[]> {
   pendingReceipts.set(key, request);
   return request;
 }
-export async function receiptAction(id: string, revision: number, action: string, quantities: Record<string, number>, reason: string, requestKey: string) {
+export async function receiptAction(id: string, revision: number, action: string, quantities: Record<string, number>, reason: string, requestKey: string, quality?: ReceiptQuality) {
   try {
-    const { error } = await supabase.rpc('production_receipt_action', { command: { id, revision, action, quantities, reason, request_key: requestKey } });
+    const { error } = await supabase.rpc('production_receipt_action', { command: { id, revision, action, quantities, reason, request_key: requestKey, ...(quality ? { quality } : {}) } });
     if (error) throw receiptError(error);
   } finally {
     // A network failure may hide a committed action. Its recovery read must be fresh.

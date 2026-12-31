@@ -8,7 +8,13 @@ BEGIN
  IF obj_description('public.submit_worker_output(jsonb)'::regprocedure,'pg_proc') IS DISTINCT FROM 'ERP 2.23.1 production diagnostics'
    OR position('public.production_output_shortages(' IN pg_get_functiondef('public.submit_worker_output(jsonb)'::regprocedure))=0
    OR position('production_shortage_message(diag_item)' IN pg_get_functiondef('public.save_stage_route_receipt(jsonb)'::regprocedure))=0
-   OR position('production_receive_error(' IN pg_get_functiondef('public.production_receipt_action(jsonb)'::regprocedure))=0
+   OR NOT (
+      position('production_receive_error(' IN pg_get_functiondef('public.production_receipt_action(jsonb)'::regprocedure))>0
+      OR (position('production_receipt_action_before_quality(command)' IN pg_get_functiondef('public.production_receipt_action(jsonb)'::regprocedure))>0
+        AND to_regprocedure('public.production_receipt_action_before_quality(jsonb)') IS NOT NULL
+        AND position('production_receive_error(' IN pg_get_functiondef(to_regprocedure('public.production_receipt_action_before_quality(jsonb)')))>0
+        AND NOT has_function_privilege('authenticated',to_regprocedure('public.production_receipt_action_before_quality(jsonb)'),'execute')
+        AND NOT has_function_privilege('anon',to_regprocedure('public.production_receipt_action_before_quality(jsonb)'),'execute')))
    OR NOT has_function_privilege('authenticated','public.submit_worker_output(jsonb)','execute')
    OR has_function_privilege('anon','public.submit_worker_output(jsonb)','execute')
    OR has_function_privilege('authenticated','public.production_output_shortages(jsonb,jsonb,jsonb)','execute')

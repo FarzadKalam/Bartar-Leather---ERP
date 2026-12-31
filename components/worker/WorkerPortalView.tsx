@@ -10,6 +10,8 @@ import WorkerHistory, {type WorkHistoryItem,type ReceivedHistoryItem} from './Wo
 import {groupWorkerReceipts,type ReceiptGroup} from '../../utils/workerReceiptGroups';
 import {useWorkerInboxRefresh} from './useWorkerInboxRefresh';
 import WorkerKitSummary from './WorkerKitSummary';
+import { isHeldReceipt } from '../../utils/productionReceiptModel';
+import WorkerQualityCases from './WorkerQualityCases';
 import WorkerMaterialCases from './WorkerMaterialCases';
 import WorkerCommerce from './WorkerCommerce';
 import WorkerOperations from './WorkerOperations';
@@ -62,6 +64,7 @@ export default function WorkerPortalView({gateway,onLogout,initialTab='tasks'}:{
  useEffect(()=>{document.documentElement.classList.add('worker-portal-mode');return()=>document.documentElement.classList.remove('worker-portal-mode');},[]);
  useEffect(()=>{const update=()=>setOnline(navigator.onLine);window.addEventListener('online',update);window.addEventListener('offline',update);return()=>{window.removeEventListener('online',update);window.removeEventListener('offline',update);};},[]);
  const incoming=(data?.receipts||[]).filter(r=>workerAction(r)==='receive'),outgoing=(data?.receipts||[]).filter(r=>workerAction(r)==='send');
+ const held=(data?.receipts||[]).filter(r=>r.can_receive&&r.status==='partial'&&!r.returned_at&&isHeldReceipt(r));
  const incomingGroups=groupWorkerReceipts(incoming),outgoingGroups=groupWorkerReceipts(outgoing);
  const detail=!!selectedTask||!!selected;
  const blocked=!online||busy||!!error;
@@ -85,7 +88,8 @@ export default function WorkerPortalView({gateway,onLogout,initialTab='tasks'}:{
     {success&&<Alert type="success" role="status" showIcon message={success} closable onClose={()=>setSuccess('')}/>}
     {error&&inbox&&<Alert type="error" showIcon message={error} action={<Button onClick={refresh}>تلاش دوباره</Button>}/>}
     {tab==='account'&&<WorkerAccount name={data?.name} role={access?.title} onLogout={onLogout}/>}
-    {tab==='services'&&<WorkerServices access={access} navigate={navigate}/>}
+    {tab==='services'&&<WorkerServices canReviewQuality={data?.can_review_quality} access={access} navigate={navigate}/>}
+    {tab==='quality'&&data?.can_review_quality&&<WorkerQualityCases online={online} canDecide={data.can_decide_quality===true} onChanged={refresh} back={()=>navigate('services')}/>}
     {tab==='operations'&&<WorkerOperations/>}
     {tab==='commerce'&&<WorkerCommerce/>}
     {tab==='materials'&&<WorkerMaterialCases online={online}/>}
@@ -104,11 +108,14 @@ export default function WorkerPortalView({gateway,onLogout,initialTab='tasks'}:{
         {tab==='receive'&&!error&&!incoming.length&&outgoing.length>0&&<Alert type="info" showIcon
           message={'برای شما '+workerNumber(outgoing.length)+' پیش‌نویس تحویل وجود دارد. گیرنده پس از تأیید ارسال، رسید را می‌بیند.'}
           action={<Button onClick={()=>navigate('send')}>دیدن تحویل‌ها</Button>}/>}
+        {tab==='receive'&&held.map(r=><Alert type="warning" showIcon key={r.id}
+          message={<>{r.order_name} · <bdi>{r.order_code}</bdi> · رسید {workerNumber(r.number)}</>}
+          description={<>{r.lines.filter(l=>Number(l.quarantined)>0).map(l=><div key={l.id}>{l.product_name} · {workerNumber(Number(l.quarantined))} {l.unit} در قرنطینه</div>)}<div>منتظر بررسی مدیر است. دریافت مجدد لازم نیست.</div></>}/>)}
         <ReceiptList groups={tab==='receive'?incomingGroups:outgoingGroups} receiving={tab==='receive'}
           disabled={blocked} open={group=>{setSuccess('');setSelected(group);}} more={moreReceipts}/>
         {!error&&tab==='receive'&&!incoming.length&&<p>رسیدهای تأییدشده در «سوابق دریافت» هستند. رسید تازه پس از تأیید ارسال توسط تحویل‌دهنده اینجا می‌آید.</p>}
       </div>}
-      {data&&!error&&!busy&&!data.tasks.length&&!incoming.length&&!outgoing.length&&
+      {data&&!error&&!busy&&!data.tasks.length&&!held.length&&!incoming.length&&!outgoing.length&&
         <div className="wh-panel wh-empty">
           <strong>کاری برای حساب «{data.name}» در انتظار نیست.</strong>
           <details><summary>منتظر رسید هستید؟</summary>

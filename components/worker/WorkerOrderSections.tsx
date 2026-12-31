@@ -9,7 +9,7 @@ type TaskSections = { context: WorkerTaskContext; pending: WorkerOutputRow[] };
 
 export function WorkerOrderMaterials({ context, pending, items, refreshButton, allocation }: TaskSections & SupplyView) {
   const incoming = context.receipts.filter(r => r.order_id === context.orderId &&
-    r.destination_task_id === context.task.id && !r.returned_at && ['received', 'partial'].includes(r.status));
+    r.destination_task_id === context.task.id && !r.returned_at && ['received', 'partial'].includes(r.status) && r.lines.some(line => line.received > 0));
   const reviews = items.filter(item => item.legacy_review);
   const gaps = items.filter(item => !item.legacy_review && item.remaining > item.own_stock);
   const stock = items.filter(item => item.own_stock > 0 || item.consumed > 0);
@@ -64,7 +64,7 @@ export function WorkerOrderMaterials({ context, pending, items, refreshButton, a
 
 export function WorkerShippedOutputs({ rows }: { rows: WorkerOutputRow[] }) {
   const shipped = rows.filter(row => row.sent > 0);
-  const waiting = shipped.filter(row => row.sent > row.received).length;
+  const waiting = shipped.filter(row => pendingReceiptAmount(row) > 0).length;
   return <details className="worker-section worker-shipped">
     <summary>تحویل‌های انجام‌شده <span>{workerNumber(shipped.length)} ردیف</span></summary>
     {!shipped.length && <p>هنوز خروجی به مرحلهٔ بعد ارسال نشده است.</p>}
@@ -73,9 +73,10 @@ export function WorkerShippedOutputs({ rows }: { rows: WorkerOutputRow[] }) {
       <h3>{row.name}</h3>
       <p>{row.destination?.name} · {row.destination?.person_name}</p>
       <p>ارسال‌شده {workerNumber(row.sent)} {row.unit} · دریافت‌شده {workerNumber(row.received)} {row.unit}</p>
-      {row.sent > row.received
+      {!!row.quarantined && <p>در قرنطینه {workerNumber(row.quarantined)} {row.unit} · منتظر بررسی مدیر، دوباره ارسال نکنید.</p>}
+      {pendingReceiptAmount(row) > 0
         ? <strong>در انتظار تأیید گیرنده {workerNumber(pendingReceiptAmount(row))} {row.unit}</strong>
-        : <strong>دریافت کامل</strong>}
+        : !row.quarantined && <strong>دریافت کامل</strong>}
     </article>)}
   </details>;
 }
