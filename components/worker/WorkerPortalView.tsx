@@ -88,8 +88,10 @@ export default function WorkerPortalView({gateway,onLogout,initialTab='tasks'}:{
     {success&&<Alert type="success" role="status" showIcon message={success} closable onClose={()=>setSuccess('')}/>}
     {error&&inbox&&<Alert type="error" showIcon message={error} action={<Button onClick={refresh}>تلاش دوباره</Button>}/>}
     {tab==='account'&&<WorkerAccount name={data?.name} role={access?.title} onLogout={onLogout}/>}
-    {tab==='services'&&<WorkerServices canReviewQuality={data?.can_review_quality} access={access} navigate={navigate}/>}
-    {tab==='quality'&&data?.can_review_quality&&<WorkerQualityCases online={online} canDecide={data.can_decide_quality===true} onChanged={refresh} back={()=>navigate('services')}/>}
+    {tab==='services'&&<WorkerServices hasRework={data?.has_rework} canReviewQuality={data?.can_review_quality} access={access} navigate={navigate}/>}
+    {tab==='quality'&&data?.can_review_quality&&<WorkerQualityCases key="quality" online={online} canDecide={data.can_decide_quality===true} onChanged={refresh} back={()=>navigate('services')}/>}
+    {tab==='rework'&&<WorkerQualityCases key="rework" source online={online}
+      canDecide={data?.has_rework===true&&data.can_confirm} onChanged={refresh} back={()=>navigate('services')}/>}
     {tab==='operations'&&<WorkerOperations/>}
     {tab==='commerce'&&<WorkerCommerce/>}
     {tab==='materials'&&<WorkerMaterialCases online={online}/>}
@@ -101,6 +103,11 @@ export default function WorkerPortalView({gateway,onLogout,initialTab='tasks'}:{
       <WorkerHistory key={tab} kind={tab==='history'?'work':'received'} loadWork={gateway.loadHistory} loadReceived={gateway.loadReceivedHistory}/>
     </>}
     {inbox&&<Spin spinning={busy}>
+      {tab==='tasks'&&data?.has_rework&&<div className="wh-panel">
+        <h2>دوباره‌کاری در انتظار شماست</h2>
+        <p>پس از اصلاح قطعه، نتیجه را برای بازبینی مدیر بفرستید. رسید تازه صادر نکنید.</p>
+        <Button type="primary" block size="large" disabled={blocked} onClick={()=>navigate('rework')}>دوباره‌کاری‌های من</Button>
+      </div>}
       {tab==='tasks'&&data&&<WorkerHome data={data} gateway={gateway} access={access} revision={revision}
         incoming={incoming.length} outgoing={outgoing.length} moreReceipts={moreReceipts} disabled={blocked}
         navigate={navigate} open={(id,code)=>setSelectedTask({id,code})}/>}
@@ -115,7 +122,7 @@ export default function WorkerPortalView({gateway,onLogout,initialTab='tasks'}:{
           disabled={blocked} open={group=>{setSuccess('');setSelected(group);}} more={moreReceipts}/>
         {!error&&tab==='receive'&&!incoming.length&&<p>رسیدهای تأییدشده در «سوابق دریافت» هستند. رسید تازه پس از تأیید ارسال توسط تحویل‌دهنده اینجا می‌آید.</p>}
       </div>}
-      {data&&!error&&!busy&&!data.tasks.length&&!held.length&&!incoming.length&&!outgoing.length&&
+      {data&&!error&&!busy&&!data.has_rework&&!data.tasks.length&&!held.length&&!incoming.length&&!outgoing.length&&
         <div className="wh-panel wh-empty">
           <strong>کاری برای حساب «{data.name}» در انتظار نیست.</strong>
           <details><summary>منتظر رسید هستید؟</summary>

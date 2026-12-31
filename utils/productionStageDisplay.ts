@@ -1,7 +1,7 @@
 import type { ProductionReceipt } from './productionReceiptModel';
-import { receiptTotals } from './productionReceiptModel';
+import { hasPendingReceipt, hasQuarantined, hasScrapped, receiptTotals } from './productionReceiptModel';
 
-type StageActivity = { incoming: number; outgoing: number };
+type StageActivity = { incoming: number; outgoing: number; quality?: number; replacement?: number };
 
 /** One receipt can contain several materials. Count it once on each side, independently. */
 export function stageReceiptActivity(receipts: ProductionReceipt[], orderId?: string | ReadonlySet<string>) {
@@ -20,8 +20,16 @@ export function stageReceiptActivity(receipts: ProductionReceipt[], orderId?: st
     const pending = receipt.status === 'sent' || receipt.status === 'partial';
     if (!pending && receipt.status !== 'received') continue;
     counted.add(receipt.id);
-    add(receipt.destination_task_id, 'incoming', pending);
-    add(receipt.source_task_id, 'outgoing', pending);
+    const open=pending&&(!hasQuarantined(receipt)||hasPendingReceipt(receipt));
+    add(receipt.destination_task_id, 'incoming', open);
+    add(receipt.source_task_id, 'outgoing', open);
+    if(hasQuarantined(receipt)) for(const id of new Set([receipt.source_task_id,receipt.destination_task_id])) {
+      if(id){const activity=byTask.get(id)!;activity.quality=(activity.quality||0)+1;}
+    }
+    if(receipt.source_task_id&&receipt.lines.some(line=>Number(line.replacement_due)>0)){
+      const source=byTask.get(receipt.source_task_id)!;
+      source.replacement=(source.replacement||0)+1;
+    }
   }
   return byTask;
 }
@@ -30,11 +38,13 @@ export function stageReceiptActivity(receipts: ProductionReceipt[], orderId?: st
 export function stageProgressDisplay(status: string | undefined, activity?: StageActivity) {
   const state = String(status || '').toLowerCase();
   const waiting: string[] = [];
+  if (activity?.quality) waiting.push('قرنطینه و بررسی کیفیت');
+  if (activity?.replacement) waiting.push('در انتظار تولید جایگزین');
   if (activity?.incoming) waiting.push(`${activity.incoming.toLocaleString('fa-IR')} رسید منتظر دریافت`);
   if (activity?.outgoing) waiting.push(`${activity.outgoing.toLocaleString('fa-IR')} رسید منتظر تأیید گیرنده`);
   if (state === 'canceled' || state === 'cancelled') return { color: '#9ca3af', labels: ['لغوشده'] };
   if (state === 'review') return { color: '#f97316', labels: ['بازبینی', ...waiting] };
-  if (waiting.length) return { color: activity?.incoming ? '#a65b06' : '#7044a8', labels: waiting };
+  if (waiting.length) return { color: activity?.replacement||activity?.quality ? '#a84612' : activity?.incoming ? '#a65b06' : '#7044a8', labels: waiting };
   switch (state) {
     case 'completed':
     case 'done': return { color: '#10b981', labels: ['تکمیل شده'] };
@@ -57,13 +67,15 @@ export function stageReceiptDisplayRows(receipts: ProductionReceipt[], taskId: s
     && [receipt.source_task_id, receipt.destination_task_id].includes(taskId)).map(receipt => ({
     id: receipt.id, receiptId: receipt.id, persisted: true, ownerTaskId: taskId,
     direction: receipt.source_task_id === taskId ? 'outgoing' as const : 'incoming' as const,
-    title: `رسید ${receipt.number.toLocaleString('fa-IR')}`,
+    title: `رسید ${receipt.number.toLocaleString('fa-IR')}`+(hasScrapped(receipt)?' · دارای ضایعات قطعی':''),
     giverName: receipt.sender_name, receiverName: receipt.receiver_name,
     giverStage: tasks.find(task => task.id === receipt.source_task_id)?.name || 'انبار',
     receiverStage: tasks.find(task => task.id === receipt.destination_task_id)?.name || receipt.stage_name,
     giverConfirmed: ['sent', 'partial', 'received'].includes(receipt.status),
     receiverConfirmed: receipt.status === 'received',
     receiverPartial: receipt.status === 'partial',
+    closedWithWaste: receipt.status==='received' && hasScrapped(receipt),
+    qualityOnly: receipt.status==='partial' && hasQuarantined(receipt) && !hasPendingReceipt(receipt),
     createdAt: receipt.events[0]?.at || null,
     updatedAt: receipt.events[receipt.events.length - 1]?.at || null,
     totalsByUnit: receiptTotals(receipt.lines).map(row => ({unit: row.unit, quantity: row.sent})),

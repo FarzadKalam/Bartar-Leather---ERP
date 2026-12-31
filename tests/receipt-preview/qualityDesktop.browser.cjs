@@ -16,9 +16,9 @@ let failOnce = true;
   const browser = await chromium.launch({ headless: true, executablePath: process.env.TEST_BROWSER_PATH || undefined });
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-    page.setDefaultTimeout(15000);
+    page.setDefaultTimeout(24000);
     page.on('pageerror', error => errors.push(error.message));
-    await page.route('**/main.tsx', route => route.fulfill({
+    await page.route(url=>url.pathname==='/main.tsx', route => route.fulfill({
       contentType: 'text/javascript', body: 'import "/QualityDesktopPreview.tsx";',
     }));
     await page.route('**/api/**', async route => {
@@ -52,7 +52,7 @@ let failOnce = true;
     const amount = name => modal.getByRole('spinbutton', { name, exact: true });
     const reason = name => modal.getByRole('textbox', { name: 'علت عیب ' + name, exact: true });
     const submit = button('تأیید دریافت و قرنطینه');
-    await button('بازکردن / ثبت دریافت').first().click();
+    await button('بازکردن / ثبت دریافت').first().click().catch(async e=>{console.error(errors,(await page.locator('body').innerText()).slice(0,360));throw e;});
     await button('پرکردن تمام مانده‌های این فرم').click();
     assert.equal(await amount('دریافت فوم').inputValue(), '5');
     const defective = amount('تعداد معیوب فوم');

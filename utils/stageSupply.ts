@@ -3,7 +3,7 @@ import {receiptChangedEvent,receiptError} from './productionReceipts';
 import {loadSupplyOverview,type LineStock} from './lineStock';
 
 export type StageSupplyItem={
-  product_id:string;name:string;unit:string;required:number;remaining:number;
+  product_id:string;name:string;unit:string;required:number;remaining:number;replacement_material?:number;
   consumed:number;own_stock:number;own_free:number;reusable_stock:number;
   in_transit:number;drafted:number;shortage:number;can_allocate:number;
   stock?:LineStock;stage?:string;shelf_id?:string|null;task_id?:string;

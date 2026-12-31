@@ -4,7 +4,7 @@ import { useCallback,useRef,useState } from 'react';
 import { Alert,Button,InputNumber } from 'antd';
 import type { ProductionReceipt } from '../../utils/productionReceiptModel';
 import ReceiptQualityFields from '../production/ReceiptQualityFields';
-import {hasQuarantined,isHeldReceipt,pendingReceiptAmount,receiptTotals,type ReceiptQuality} from '../../utils/productionReceiptModel';
+import {hasScrapped,hasQuarantined,isHeldReceipt,pendingReceiptAmount,receiptTotals,type ReceiptQuality} from '../../utils/productionReceiptModel';
 import {operationError} from '../../utils/operationError';
 import {useWorkerError} from './useWorkerError';
 import {formatGroupedNumberInput,parseGroupedNumberInput} from '../../utils/groupedNumberInput';
@@ -53,6 +53,7 @@ export default function WorkerReceipt({receipt,receipts=[receipt],supplyGateway,
   {!canConfirm&&<Alert type="warning" message="مجوز تأیید برای حساب شما فعال نیست. از مدیر بخواهید دسترسی ثبت در وظایف یا تولید را فعال کند."/>}
   {action==='receive'&&!discrepancy&&<p>اگر تمام مانده را سالم گرفته‌اید، «کامل تحویل گرفتم» را بزنید.</p>}
   {canInspect&&<p>قطعات معیوب را از کل دریافت جدا کنید. فقط قطعات سالم به موجودی قابل استفاده اضافه می‌شوند.</p>}
+  {hasScrapped(receipt)&&<Alert type="warning" message="ضایعات از ماندهٔ این رسید کم شده است. جایگزین را فقط با رسید جدید دریافت کنید."/>}
   {hasQuarantined(receipt)&&<Alert type="warning" message="قطعات قرنطینه‌شده منتظر بررسی مدیر هستند. آن‌ها را دوباره دریافت نکنید."/>}
   {receiving&&!receipt.source_task_id&&<p>مقدار واقعی تحویل را ثبت کنید. مصرف مواد جداگانه ثبت می‌شود و مانده در موجودی مرحله می‌ماند.</p>}
   {warehouseDrafts.map(r=><div key={r.id}>
@@ -61,14 +62,14 @@ export default function WorkerReceipt({receipt,receipts=[receipt],supplyGateway,
     gateway={supplyGateway} onReady={onSupplyReady} refreshKey={refreshKey}/>
   </div>)}
   <WorkerKitSummary receipts={receipts} amount={receiving?'pending':'sent'} proposed={receiving?healthy:undefined}/>
-  <details open={discrepancy||hasQuarantined(receipt)||!receiptKitSummary(receipts,receiving?'pending':'sent')}><summary>جزئیات قطعات و رسیدها</summary>
+  <details open={discrepancy||hasScrapped(receipt)||hasQuarantined(receipt)||!receiptKitSummary(receipts,receiving?'pending':'sent')}><summary>جزئیات قطعات و رسیدها</summary>
   {receipt.lines.map(line=><div className="worker-line" key={line.id}>
    <strong>{line.product_name} {line.pattern_code}</strong>
    {receipts.length>1&&<p>رسید {workerNumber(lineNumbers.get(line.id)??receipt.number)}</p>}
    {line.source_label&&<small>بستهٔ مبدأ {line.source_label}</small>}
    {receiving&&<p>ماندهٔ قابل دریافت</p>}
    <p className="worker-amount">{workerNumber(receiving?remaining[line.id]:Number(line.sent))} <span>{line.unit}</span></p>
-   {receiving&&<p>ارسال‌شده {workerNumber(line.sent)} · دریافت سالم قبلی {workerNumber(line.received)} · قرنطینه {workerNumber(line.quarantined??0)} {line.unit}</p>}
+   {receiving&&<p>ارسال‌شده {workerNumber(line.sent)} · دریافت سالم قبلی {workerNumber(line.received)} · قرنطینه {workerNumber(line.quarantined??0)}{Number(line.scrapped)>0&&<> · ضایعات {workerNumber(line.scrapped!)}</>} {line.unit}</p>}
    {discrepancy&&receiving&&remaining[line.id]>0&&<label>{inspecting?'کل دریافت این نوبت (سالم و معیوب)':'مقداری که این بار گرفتم'} ({line.unit})<InputNumber aria-label={`دریافت واقعی ${line.product_name}`} inputMode="decimal" formatter={formatGroupedNumberInput} parser={v=>parseGroupedNumberInput(v?.replace(/٫/g,'.'))} min={0} max={remaining[line.id]} value={amounts[line.id]} disabled={busy||uncertain} onChange={v=>setAmounts(old=>({...old,[line.id]:Number(v??0)}))}/></label>}
    {canInspect&&inspecting&&<ReceiptQualityFields line={line} arrived={amounts[line.id]??0} defect={quality[line.id]}
     disabled={busy||uncertain} onChange={entry=>setQuality(old=>({...old,[line.id]:entry}))}/>}

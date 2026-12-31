@@ -42,8 +42,8 @@ export default function CuttingReceiptForm({ context, onSaved }: {context:Cuttin
   async function fillAll(){
     setBusy(true);setError('');
     try{const receipts=await listReceipts([context.orderId]);
-      const lines=receipts.filter(r=>r.source_task_id===context.source.id&&r.destination_task_id===context.destination.id&&r.status!=='cancelled'&&!r.returned_at).flatMap(r=>r.lines);
-      setCounts(Object.fromEntries(cfg.patterns.map(p=>[p.code,Math.max(0,p.count*context.quantity-lines.filter(l=>l.pattern_code===p.code).reduce((sum,l)=>sum+Number(l.sent),0))])));setRequestKey(crypto.randomUUID());
+      const lines=receipts.filter(r=>r.source_task_id===context.source.id&&r.destination_task_id===context.destination.id&&(!r.route_id||r.route_id===context.route.id)&&r.status!=='cancelled'&&!r.returned_at).flatMap(r=>r.lines);
+      setCounts(Object.fromEntries(cfg.patterns.map(p=>[p.code,Math.max(0,p.count*context.quantity-lines.filter(l=>l.pattern_code===p.code).reduce((sum,l)=>sum+Number(l.sent)-Number(l.scrapped??0),0))])));setRequestKey(crypto.randomUUID());
     }catch(e){setError(receiptError(e).message);}finally{setBusy(false);}
   }
   async function save(){

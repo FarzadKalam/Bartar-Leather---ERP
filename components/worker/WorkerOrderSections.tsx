@@ -73,10 +73,12 @@ export function WorkerShippedOutputs({ rows }: { rows: WorkerOutputRow[] }) {
       <h3>{row.name}</h3>
       <p>{row.destination?.name} · {row.destination?.person_name}</p>
       <p>ارسال‌شده {workerNumber(row.sent)} {row.unit} · دریافت‌شده {workerNumber(row.received)} {row.unit}</p>
+      {!!row.scrapped && <p>ضایعات قطعی {workerNumber(row.scrapped)} {row.unit} · ارسال خالص {workerNumber(row.sent-row.scrapped)} {row.unit}</p>}
       {!!row.quarantined && <p>در قرنطینه {workerNumber(row.quarantined)} {row.unit} · منتظر بررسی مدیر، دوباره ارسال نکنید.</p>}
       {pendingReceiptAmount(row) > 0
         ? <strong>در انتظار تأیید گیرنده {workerNumber(pendingReceiptAmount(row))} {row.unit}</strong>
-        : !row.quarantined && <strong>دریافت کامل</strong>}
+        : row.replacementDue ? <strong>ماندهٔ جایگزین {workerNumber(row.replacementDue)} {row.unit}</strong>
+        : !row.quarantined && <strong>{row.scrapped?'دریافت و ضایعات این ارسال تعیین تکلیف شده است.':'دریافت کامل'}</strong>}
     </article>)}
   </details>;
 }

@@ -48,7 +48,7 @@ assert.deepEqual(inspected.quantities,{f01:4},'physical quantity includes defect
 assert.deepEqual(remainingReceipt(stageReceipt),{f01:5});
 assert.equal(pendingReceiptAmount({sent:0.8,received:0.1,quarantined:0.2}),0.5);
 assert.deepEqual(receiptTotals(stageReceipt.lines,inspected.quantities,inspected.quality),[
-  {unit:'قطع',sent:10,received:2,held:3,pending:5,arrived:4,defective:2,accepting:2}
+  {unit:'قطع',sent:10,received:2,held:3,scrapped:0,pending:5,arrived:4,defective:2,accepting:2}
 ]);
 assert.equal(workerReceiptCommand(stageReceipt,{f01:2},'all',{f01:defect}).quality?.f01.quantity,2);
 assert.equal('quality' in workerReceiptCommand(stageReceipt,{f01:5},'clean',{f01:{quantity:0,reason:''}}),false);
@@ -70,6 +70,11 @@ assert.ok(isHeldReceipt(heldReceipt));
 assert.equal(workerAction(heldReceipt),null,'manager review only, no second receipt');
 assert.throws(()=>workerReceiptCommand(heldReceipt,{f01:1},'held'));
 assert.equal(workerAction(stageReceipt),'receive');
+const writtenOffReceipt = {...stageReceipt,lines:[{...stageReceipt.lines[0],quarantined:0,scrapped:8,replacement_due:8}]};
+assert.deepEqual(remainingReceipt(writtenOffReceipt),{f01:0});
+assert.equal(workerAction(writtenOffReceipt),null,'a replacement cannot be accepted against the original receipt');
+assert.equal(isHeldReceipt(writtenOffReceipt),false,'scrap is final, not manager review');
+assert.throws(()=>workerReceiptCommand(writtenOffReceipt,{f01:1},'another-receipt'));
 console.log('PASS inter-stage quality: physical, accepted, defective, pending, all defective, held-only, unit and permission checks.');
 const today=new Date(2026,10,23,12);
 assert.equal(workerDueLabel(new Date(2026,10,23).toISOString(),today),'امروز');
@@ -134,6 +139,19 @@ context.receipts=[{...receipt,id:'out1',source_task_id:'laser',destination_task_
  lines:[{id:'piece2',product_name:'CH2',unit:'عدد',sent:36,received:36}]}];
 outputRows=workerTaskOutputs(context).rows;assert.deepEqual(outputRows.map(r=>r.remaining),[8,48]);
 assert.deepEqual(workerOutputProgress(outputRows,7),{sentProducts:3,acceptedProducts:2});
+const replaced=structuredClone(context);
+replaced.receipts[0].lines[0].scrapped=2;
+replaced.receipts[0].lines[0].replacement_due=2;
+const lossRows=workerTaskOutputs(replaced).rows;
+assert.equal(lossRows[0].remaining,10);
+assert.equal(lossRows[0].replacementDue,2);
+assert.equal(pendingReceiptAmount(lossRows[0]),0);
+assert.equal(workerOutputProgress(lossRows,7).sentProducts,2);
+replaced.receipts.push({...replaced.receipts[0],id:'new-output',route_quantity:2,
+  lines:[{id:'new-line',product_name:'CH1',unit:'عدد',sent:2,received:0}]});
+replaced.receipts[0].lines[0].replacement_due=0;
+assert.equal(workerTaskOutputs(replaced).rows[0].remaining,8);
+assert.equal(pendingReceiptAmount(workerTaskOutputs(replaced).rows[0]),2);
 const inspectedTask=structuredClone(context);
 inspectedTask.receipts[0].lines[0].quarantined=2;
 const inspectedOutput=workerTaskOutputs(inspectedTask).rows[0];

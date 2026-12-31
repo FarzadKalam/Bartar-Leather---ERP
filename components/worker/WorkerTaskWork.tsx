@@ -138,6 +138,8 @@ export default function WorkerTaskWork({ taskId, orderCode, gateway, online, can
     }}>{untouched.length===pending.length?'همهٔ مانده طبق سفارش آماده است':'تکمیل ردیف‌های واردنشده با ماندهٔ سفارش'}</Button>}
     {pending.map(row=><article className="worker-line" key={row.key}>
      <h3>{row.name}</h3>{row.patternCode&&<p>چرم این الگو: <strong>{row.materialName || 'طبق گروه متریال شناسنامه'}</strong></p>}<p>تحویل به: <strong>{row.destination?.name||'مرحله مشخص نیست'}</strong> — {row.destination?.person_name||'مسئول مشخص نیست'}</p>
+     {!!row.replacementDue&&<Alert type="warning" showIcon message={'از ماندهٔ این ردیف، '+workerNumber(row.replacementDue)+' '+row.unit+' برای جایگزینی ضایعات قطعی است.'}
+       description="پس از ساخت، همین‌جا مقدار واقعی را وارد کنید. دریافت مرحلهٔ بعد جداگانه تأیید می‌شود."/>}
      <div className="worker-output-counts"><span>نیاز: {workerNumber(row.planned)} {row.unit}</span><span>ارسال‌شده: {workerNumber(row.sent)}</span><span>دریافت‌شده: {workerNumber(row.received)}</span><strong>ماندهٔ ثبت‌نشده: {workerNumber(row.remaining)}</strong></div>
      {row.issue&&<Alert type="warning" message={row.issue}/>}
      <OutputAmount row={row} value={amounts[row.key]||0} disabled={disabled}

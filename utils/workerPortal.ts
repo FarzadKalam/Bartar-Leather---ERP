@@ -1,8 +1,8 @@
-import { isHeldReceipt, pendingReceiptAmount, receiptQualityPayload, validateReceiptAmounts, type ProductionReceipt, type ReceiptQuality } from './productionReceiptModel';
+import { hasPendingReceipt, pendingReceiptAmount, receiptQualityPayload, validateReceiptAmounts, type ProductionReceipt, type ReceiptQuality } from './productionReceiptModel';
 import { operationRejected } from './operationError';
 
 export type WorkerTask = { id:string; name:string; status:string; due_date:string|null; order_id:string|null; order_name:string|null; quantity:number|null; on_hold:boolean };
-export type WorkerInbox = { name:string; tasks:WorkerTask[]; receipts:ProductionReceipt[]; page:number; can_confirm:boolean; can_review_quality?:boolean; can_decide_quality?:boolean };
+export type WorkerInbox = { name:string; tasks:WorkerTask[]; receipts:ProductionReceipt[]; page:number; can_confirm:boolean; can_review_quality?:boolean; can_decide_quality?:boolean; has_rework?:boolean };
 export const workerNumber = (value: number) => Number(value).toLocaleString('fa-IR', { maximumFractionDigits: 6 });
 // A rejected RPC rolled back. Unknown network outcomes must keep the same request key.
 export function workerSubmissionUncertain(error: {code?: string} | null | undefined) {
@@ -14,7 +14,7 @@ export function remainingReceipt(receipt:ProductionReceipt) {
 export function workerAction(receipt:ProductionReceipt) {
   if (receipt.returned_at) return null;
   if (receipt.status==='draft' && receipt.can_send) return 'send';
-  if (['sent','partial'].includes(receipt.status) && receipt.can_receive && !isHeldReceipt(receipt)) return 'receive';
+  if (['sent','partial'].includes(receipt.status) && receipt.can_receive && hasPendingReceipt(receipt)) return 'receive';
   return null;
 }
 export function workerReceiptCommand(receipt:ProductionReceipt, amounts:Record<string,number>, requestKey:string, quality?:ReceiptQuality) {

@@ -63,3 +63,11 @@ assert.equal(stageProgressDisplay('in_progress').color,'#3b82f6');
 assert.equal(stageProgressDisplay('todo').color,'#ef4444');
 console.log('PASS stage receipt indicators: split destinations, two directions, partial, draft, cancellation and order isolation');
 console.log('PASS receipt-specific quantities, mixed units, partial/returned receipts and refreshed authoritative task states');
+
+const closedWithWaste={...accepted,lines:[{...accepted.lines[0],received:8,scrapped:2,replacement_due:2}]};
+assert.equal(stageReceiptDisplayRows([closedWithWaste],'laser',[])[0].closedWithWaste,true);
+const afterLoss=stageReceiptActivity([closedWithWaste],'order');
+assert.deepEqual(stageProgressDisplay('in_progress',afterLoss.get('laser')).labels,['در انتظار تولید جایگزین']);
+assert.equal(afterLoss.get('skive')?.incoming,0);
+const review={...accepted,status:'partial' as const,lines:[{...accepted.lines[0],received:8,quarantined:2}]};
+assert.deepEqual(stageReceiptActivity([review],'order').get('skive'),{incoming:0,outgoing:0,quality:1});

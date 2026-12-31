@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {Alert,Button,Empty,Spin} from 'antd';
-import {isHeldReceipt,type ProductionReceipt} from '../../utils/productionReceiptModel';
+import {hasScrapped,isHeldReceipt,type ProductionReceipt} from '../../utils/productionReceiptModel';
 import {workerNumber} from '../../utils/workerPortal';
 import {groupWorkerReceipts} from '../../utils/workerReceiptGroups';
 import WorkerKitSummary from './WorkerKitSummary';
@@ -49,9 +49,9 @@ function WorkCard({item}:{item:WorkHistoryItem}) {
  </article>;
 }
 function ReceivedCard({item}:{item:ReceivedHistoryItem}) {
- return <article className="worker-card"><span className="worker-badge">رسید {workerNumber(item.number)} · {item.returned_at?'برگشت‌خورده':isHeldReceipt(item)?'قرنطینه در انتظار بررسی مدیر':item.status==='received'?'دریافت کامل':'دریافت بخشی از اقلام'}</span><h2>{item.order_name}</h2>
+ return <article className="worker-card"><span className="worker-badge">رسید {workerNumber(item.number)} · {item.returned_at?'برگشت‌خورده':isHeldReceipt(item)?'قرنطینه در انتظار بررسی مدیر':item.status==='received'?(hasScrapped(item)?'رسید بسته‌شده با ضایعات':'دریافت کامل'):'دریافت بخشی از اقلام'}</span><h2>{item.order_name}</h2>
   <p>{item.stage_name}</p><p>تحویل‌دهنده: {item.sender_name}</p><p>آخرین تأیید دریافت: {historyDate(item.received_at)}</p>
-  {item.lines.map(line=><div className="worker-line" key={line.id}><strong>{line.product_name}</strong><p>دریافت ثبت‌شده: {workerNumber(Number(line.received))} {line.unit}</p>{!!line.quarantined&&<p>قرنطینه: {workerNumber(line.quarantined)} {line.unit}</p>}<p>ارسال‌شده: {workerNumber(Number(line.sent))} {line.unit}</p></div>)}
+  {item.lines.map(line=><div className="worker-line" key={line.id}><strong>{line.product_name}</strong><p>دریافت ثبت‌شده: {workerNumber(Number(line.received))} {line.unit}</p>{!!line.quarantined&&<p>قرنطینه: {workerNumber(line.quarantined)} {line.unit}</p>}{Number(line.scrapped)>0&&<p>ضایعات: {workerNumber(line.scrapped!)} {line.unit}</p>}{Number(line.replacement_due)>0&&<p>جایگزین ارسال‌نشده: {workerNumber(line.replacement_due!)} {line.unit}</p>}<p>ارسال‌شده: {workerNumber(Number(line.sent))} {line.unit}</p></div>)}
   <details><summary>نوبت‌های تأیید دریافت</summary>{item.confirmations.map((c,i)=><p key={i}>{historyDate(c.at)} — {c.actor}{c.proxy_reason?` — به نمایندگی: ${c.proxy_reason}`:''}</p>)}</details>
  </article>;
 }

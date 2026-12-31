@@ -5,6 +5,9 @@ export type ReceiptLine = {
   id: string; product_name: string; unit: string; sent: number; received: number;
   /** Current hold in the displayed unit. Received includes only accepted stock. */
   quarantined?: number;
+  /** Written off from this receipt. Replacements use their own receipts. */
+  scrapped?: number;
+  replacement_due?: number;
   pattern_code?: string;
   kit_key?: string;
   source_label?: string; target_label?: string;
@@ -22,28 +25,32 @@ export type ProductionReceipt = {
 export type ReceiptQuality = Record<string, { quantity: number; reason: string }>;
 
 export const countedReceiptUnit = (unit: string) => ['عدد', 'بسته', 'قطعه', 'قطع'].includes(unit.trim());
+export const hasScrapped = (receipt: ProductionReceipt) => receipt.lines.some(line => Number(line.scrapped) > 0);
+export const hasPendingReceipt = (receipt: ProductionReceipt) => receipt.lines.some(line => pendingReceiptAmount(line) > 0);
 export const hasQuarantined = (receipt: ProductionReceipt) => receipt.lines.some(line => Number(line.quarantined) > 0);
-export const isHeldReceipt = (receipt: ProductionReceipt) => hasQuarantined(receipt) && !receipt.lines.some(line => pendingReceiptAmount(line) > 0);
+export const isHeldReceipt = (receipt: ProductionReceipt) => hasQuarantined(receipt) && !hasPendingReceipt(receipt);
 
 function decimalPlaces(value: number) {
   const [base, exponent = '0'] = String(value).split('e');
   return Math.max(0, (base.split('.')[1]?.length || 0) - Number(exponent));
 }
 /** PostgreSQL compares numeric quantities exactly. Keep the original decimal scale after subtraction. */
-export function pendingReceiptAmount(line: Pick<ReceiptLine, 'sent' | 'received' | 'quarantined'>) {
+export function pendingReceiptAmount(line: Pick<ReceiptLine, 'sent' | 'received' | 'quarantined' | 'scrapped'>) {
   const sent = Number(line.sent), received = Number(line.received), held = Number(line.quarantined ?? 0);
-  if (received === 0 && held === 0) return sent;
-  const scale = Math.min(100, Math.max(decimalPlaces(sent), decimalPlaces(received), decimalPlaces(held)));
-  return Math.max(0, Number((sent - received - held).toFixed(scale)));
+  const scrapped = Number(line.scrapped ?? 0);
+  if (received === 0 && held === 0 && scrapped === 0) return sent;
+  const scale = Math.min(100, Math.max(decimalPlaces(sent), decimalPlaces(received), decimalPlaces(held), decimalPlaces(scrapped)));
+  return Math.max(0, Number((sent - received - held - scrapped).toFixed(scale)));
 }
 export function receiptTotals(lines: ReceiptLine[], proposed: Record<string, number> = {}, quality: ReceiptQuality = {}) {
-  const byUnit = new Map<string, { unit: string; sent: number; received: number; pending: number; accepting: number; held: number; defective: number; arrived: number }>();
+  const byUnit = new Map<string, { unit: string; sent: number; received: number; pending: number; accepting: number; held: number; scrapped: number; defective: number; arrived: number }>();
   for (const line of lines) {
-    const row = byUnit.get(line.unit) || { unit: line.unit, sent: 0, received: 0, pending: 0, accepting: 0, held: 0, defective: 0, arrived: 0 };
+    const row = byUnit.get(line.unit) || { unit: line.unit, sent: 0, received: 0, pending: 0, accepting: 0, held: 0, scrapped: 0, defective: 0, arrived: 0 };
     row.sent += Number(line.sent); row.received += Number(line.received);
     row.pending += pendingReceiptAmount(line);
     const arrived = proposed[line.id] ?? 0, defective = quality[line.id]?.quantity ?? 0;
     row.held += Number(line.quarantined ?? 0);
+    row.scrapped += Number(line.scrapped ?? 0);
     row.arrived += arrived;
     row.defective += defective;
     row.accepting += pendingReceiptAmount({ sent: arrived, received: defective });

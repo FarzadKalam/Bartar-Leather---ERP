@@ -22,9 +22,9 @@ export default function StageOutputReceipts({context,readOnly=false}:{context:St
     setBusy('fill');setError('');
     try { const receipts=await listReceipts([context.orderId]);
       const next=Object.fromEntries(paths.outgoing.filter(x=>!x.route.cuttingConsumption).map(({route})=>{
-        const used=receipts.filter(r=>r.source_task_id===context.task.id&&r.route_id===route.id&&r.status!=='cancelled'&&!r.returned_at).reduce((sum,r)=>sum+Number(r.route_quantity||0),0);
+        const used=receipts.filter(r=>r.source_task_id===context.task.id&&r.route_id===route.id&&r.status!=='cancelled'&&!r.returned_at).reduce((sum,r)=>sum+Number(r.route_quantity||0)-r.lines.reduce((n,line)=>n+Number(line.scrapped??0),0),0);
         return [route.id,Math.max(0,route.perItem*context.quantity-used)];
-      }));setQuantities(next);setRemaining(next);setFilled(true);setKeys({});setSuccess('ماندهٔ ثبت‌نشده طبق سفارش پر شد؛ پیش از ثبت می‌توانید عددها را تغییر دهید.');
+      }));setQuantities(next);setRemaining(next);setFilled(true);setKeys({});setSuccess('ماندهٔ سفارش با احتساب جایگزین ضایعات قطعی پر شد. پیش از ثبت می‌توانید عددها را تغییر دهید.');
     }catch(e){setError(receiptError(e).message);}finally{setBusy('');}
   }
   async function saveAll(){

@@ -58,6 +58,8 @@ export type StageHandoverFormListRow = {
   giverConfirmed?: boolean;
   receiverConfirmed?: boolean;
   receiverPartial?: boolean;
+  closedWithWaste?: boolean;
+  qualityOnly?: boolean;
   totalsByUnit?: { unit: string; quantity: number }[];
   totalsByProduct?: Record<string, number>;
   totalsSubByProduct?: Record<string, number>;
@@ -161,7 +163,7 @@ const TaskHandoverFormsModal: React.FC<TaskHandoverFormsModalProps> = ({
   activityDetailsHref = null,
 }) => {
   const pendingReceipts = (forms || []).filter(form =>
-    form.receiptId && form.direction === 'incoming' && form.giverConfirmed && !form.receiverConfirmed);
+    form.receiptId && form.direction === 'incoming' && form.giverConfirmed && !form.receiverConfirmed && !form.qualityOnly);
   const summaryTabs = useMemo<SummaryTab[]>(() => {
     const grouped = new Map<string, SummaryTab>();
 
@@ -836,6 +838,8 @@ const TaskHandoverFormsModal: React.FC<TaskHandoverFormsModalProps> = ({
                   key: 'receiverConfirmed',
                   width: 130,
                   render: (_: any, record: StageHandoverFormListRow) =>
+                    record.closedWithWaste ? <Tag color="orange">بسته‌شده با ضایعات</Tag> :
+                    record.qualityOnly ? <Tag color="orange">منتظر کنترل کیفیت</Tag> :
                     record.receiverConfirmed ? <Tag color="green">تایید شده</Tag> : <Tag color="orange">{
                       record.receiptId
                         ? record.receiverPartial ? "دریافت ناقص، مانده باز است" : record.giverConfirmed ? "منتظر تأیید دریافت" : "هنوز ارسال نشده"

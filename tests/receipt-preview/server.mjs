@@ -58,11 +58,11 @@ const server=http.createServer((req,res)=>{
       else if(req.url==='/api/worker'){await db.close();fixture=await workerPreview(await receiptDatabase());await installHistory(fixture.db);stageOutputContext=null;cuttingContext=null;data=true;}
       else if(req.url==='/api/quality'){
         await db.close();fixture=await qualityDatabase();stageOutputContext=null;cuttingContext=null;
-        for(const name of ['20261231_receipt_quality','20261231_quality_visibility']){
+        for(const name of ['20261231_receipt_quality','20261231_quality_visibility','20261231_quality_disposition','20261231_quality_replacement']){
           await fixture.db.exec(await readFile(new URL('../../migrations/'+name+'.sql',import.meta.url),'utf8'));
         }
         await fixture.user(fixture.ids.receiver);
-        const routes=fixture.context.stages.flatMap(s=>s.materialRoutes||[]).filter(r=>r.from==='laser');
+        const routes=fixture.context.stages.flatMap(s=>s.materialRoutes||[]).filter(r=>r.from==='laser'&&(!body.allowReplacement||r.to==='skive'));
         const output={task_id:fixture.context.task.id,request_key:randomUUID(),rows:routes.map(r=>({route_id:r.id,quantity:r.perItem*7}))};
         await fixture.db.query('select submit_worker_output($1)',[JSON.stringify(output)]);
         data=true;
@@ -105,6 +105,7 @@ const server=http.createServer((req,res)=>{
         const a=body.args||{};
         if(body.name==='line_supply_overview')throw Object.assign(new Error('Legacy supply preview'),{code:'PGRST202'});
         if(body.name==='my_worker_task')data=(await db.query('select my_worker_task($1) d',[a.task_id])).rows[0].d;
+        else if(body.name==='list_my_production_rework')data=(await db.query('select list_my_production_rework() d')).rows[0].d;
         else if(body.name==='list_production_quality_cases')data=(await db.query('select list_production_quality_cases() d')).rows[0].d;
         else if(body.name==='decide_production_quality_case'){await db.query('select decide_production_quality_case($1)',[JSON.stringify(a.command)]);data=null;}
         else if(body.name==='my_material_workspace')data=(await db.query('select my_material_workspace($1) d',[a.task_key||null])).rows[0].d;

@@ -9,7 +9,7 @@ export type WorkerAccess = {
   commerce: string[] | null;
 };
 export type WorkerOrderInfo = {code?: string; image?: string};
-export type WorkerTab = 'tasks'|'receive'|'send'|'history'|'receivedHistory'|'services'|'operations'|'commerce'|'materials'|'quality'|'account';
+export type WorkerTab = 'tasks'|'receive'|'send'|'history'|'receivedHistory'|'services'|'operations'|'commerce'|'materials'|'quality'|'rework'|'account';
 export type WorkerShortcut = {tab:'operations'|'commerce'|'materials'; label:string};
 export type WorkerHomeGateway = {
   loadAccess: () => Promise<WorkerAccess>;
@@ -69,6 +69,7 @@ export function taskSummary(task: WorkerTask, context: WorkerTaskContext): Worke
     const ownDraft=receipts.some(r=>r.source_task_id===task.id&&workerAction(r)==='send');
     return {...info,label:'پیش‌نویس در انتظار ارسال',action:ownDraft?'بررسی تحویل‌ها':'پیگیری تحویل',follow:!ownDraft&&!valid.length,tone:'waiting'};
   }
+  if (valid.some(row=>row.replacementDue)&&context.canSubmit) return {...info,label:'تولید جایگزین ضایعات قطعی',action:'بررسی کار باقی‌مانده',follow:false,tone:'issue'};
   if (valid.length && context.canSubmit) {
     const destinations=new Set(valid.map(row=>row.destination?.name));
     const destination=destinations.size===1?valid[0].destination?.name:undefined;

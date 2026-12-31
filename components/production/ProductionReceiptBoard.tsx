@@ -4,11 +4,12 @@ import StageSupplyApproval from './StageSupplyApproval';
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
 import { Alert, Button, Card, Empty, Input, InputNumber, Modal, Space, Tag } from 'antd';
 import { listReceipts, receiptAction, receiptChangedEvent, receiptError } from '../../utils/productionReceipts';
-import { hasQuarantined, isHeldReceipt, pendingReceiptAmount, receiptQualityPayload, receiptTotals, validateReceiptAmounts, type ProductionReceipt, type ReceiptQuality } from '../../utils/productionReceiptModel';
+import { hasPendingReceipt, hasScrapped, hasQuarantined, isHeldReceipt, pendingReceiptAmount, receiptQualityPayload, receiptTotals, validateReceiptAmounts, type ProductionReceipt, type ReceiptQuality } from '../../utils/productionReceiptModel';
 
 const labels = { draft: 'پیش‌نویس؛ بدون اثر بر موجودی', sent: 'در انتظار دریافت', partial: 'دریافت ناقص؛ مانده باز است', received: 'دریافت کامل', cancelled: 'لغوشده' };
-const awaitingReceipt = (r: ProductionReceipt) => !r.returned_at && ['sent','partial'].includes(r.status) && !isHeldReceipt(r);
-const receiptLabel = (r: ProductionReceipt) => isHeldReceipt(r) ? 'قرنطینه در انتظار بررسی مدیر' : labels[r.status];
+const awaitingReceipt = (r: ProductionReceipt) => !r.returned_at && ['sent','partial'].includes(r.status) && hasPendingReceipt(r);
+const receiptLabel = (r: ProductionReceipt) => isHeldReceipt(r) ? 'قرنطینه در انتظار بررسی مدیر'
+  : hasScrapped(r) && r.status === 'received' ? 'رسید بسته‌شده با ضایعات' : labels[r.status];
 const formatter = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 6 });
 const number = (n: number) => formatter.format(Number(n));
 export default function ProductionReceiptBoard({ orderIds, onChanged, taskId, direction, refreshRef }: {
@@ -53,6 +54,7 @@ export default function ProductionReceiptBoard({ orderIds, onChanged, taskId, di
     return receipts.map(r => <div key={r.id} className="rounded-lg border p-3">
       <strong>تحویل {number(r.number)} — {r.stage_name}</strong><p>{r.order_name}</p><Tag>{receiptLabel(r)}</Tag>
       {hasQuarantined(r)&&!isHeldReceipt(r)&&<Tag color="orange">بخشی در قرنطینه</Tag>}
+      {hasScrapped(r)&&r.status!=='received'&&<Tag color="red">دارای ضایعات</Tag>}
       {r.returned_at && <Tag>ماندهٔ سفارش به مبدأ برگشت خورده</Tag>}
       <p className="my-2 text-sm">{r.sender_name} ← {r.receiver_name}</p>
       <Button onClick={() => open(r)}>{r.status === 'draft' ? 'بازکردن / تأیید ارسال' : awaitingReceipt(r) ? 'بازکردن / ثبت دریافت' : 'مشاهدهٔ سابقه'}</Button>
@@ -107,6 +109,7 @@ export default function ProductionReceiptBoard({ orderIds, onChanged, taskId, di
           ? 'تمام اقلام تحویل شده‌اند. تصمیم مدیر دربارهٔ قطعات قرنطینه‌شده در «خدمات ← کنترل کیفیت و قرنطینه» ثبت می‌شود.'
           : selected.status === 'draft'
           ? 'این فرم هنوز اثری بر موجودی ندارد. پس از تأیید ارسال، تحویل‌گیرنده مقدار واقعی را وارد می‌کند. برای اصلاح پیش‌نویس، آن را لغو و فرم اصلاح‌شده را ثبت کنید.'
+          : selected.status === 'received' && hasScrapped(selected) ? 'این رسید بسته شد. مقدار ضایعات در موجودی سالم محاسبه نمی‌شود. جایگزین با رسید جداگانه تحویل می‌شود.'
           : selected.status === 'received' ? 'مقادیر نمایش‌داده‌شده، سابقهٔ دریافت تأییدشده‌اند. موجودی فعلی ممکن است با ادامهٔ تولید یا برگشت به مبدأ تغییر کرده باشد.'
           : selected.source_task_id ? 'کل دریافت این نوبت را با احتساب قطعات معیوب وارد کنید. تعداد معیوب را جدا بنویسید تا قرنطینه شود. کسری در انتظار دریافت می‌ماند.'
           : 'مقدار دریافت این نوبت را خودتان وارد کنید. ماندهٔ تأییدنشده جدا می‌ماند و به موجودی قابل‌مصرف مقصد اضافه نمی‌شود.'} />
@@ -119,6 +122,8 @@ export default function ProductionReceiptBoard({ orderIds, onChanged, taskId, di
             <div>{selected.status === 'draft' ? 'مقدار پیش‌نویس' : 'ارسال‌شده'}<p>{number(line.sent)} {line.unit}</p></div>
             <div>دریافت تأییدشده<p>{number(line.received)} {line.unit}</p></div>
             {selected.source_task_id&&<div>در قرنطینه<p>{number(line.quarantined ?? 0)} {line.unit}</p></div>}
+            {Number(line.scrapped)>0&&<div>ضایعات<p>{number(line.scrapped!)} {line.unit}</p></div>}
+            {Number(line.replacement_due)>0&&<div>جایگزین ارسال‌نشده<p>{number(line.replacement_due!)} {line.unit}</p></div>}
             <div>ماندهٔ در انتظار دریافت<p>{number(pendingReceiptAmount(line))} {line.unit}</p></div>
             {awaitingReceipt(selected) && pendingReceiptAmount(line)>0 && <label>کل دریافت این نوبت ({line.unit})<InputNumber aria-label={`دریافت ${line.product_name}`} className="w-full" min={0} max={pendingReceiptAmount(line)}
               disabled={loading || (!selected.can_receive && !selected.can_proxy)} value={quantities[line.id] ?? null}
@@ -129,7 +134,7 @@ export default function ProductionReceiptBoard({ orderIds, onChanged, taskId, di
             onChange={entry => setQuality(old => ({ ...old, [line.id]: entry }))}/>}
         </div>)}
         <div className="rounded-lg bg-green-50 p-3">{receiptTotals(selected.lines, quantities, quality).map(row => <p key={row.unit}>
-          جمع ({row.unit}): ارسال {number(row.sent)} | دریافت قبلی {number(row.received)} {selected.source_task_id&&<>| در قرنطینه {number(row.held)} </>}
+          جمع ({row.unit}): ارسال {number(row.sent)} | دریافت قبلی {number(row.received)} {selected.source_task_id&&<>| در قرنطینه {number(row.held)} </>}{row.scrapped>0&&<>| ضایعات {number(row.scrapped)} </>}
           {awaitingReceipt(selected)&&<>| این نوبت {number(row.arrived)} {selected.source_task_id&&<>| سالم {number(row.accepting)} | معیوب {number(row.defective)} </>}| نرسیده {number(row.pending-row.arrived)}</>}
         </p>)}</div>
         {selected.can_proxy && <label className="block">دلیل ثبت به نمایندگی از مسئول دیگر (در سابقه ثبت می‌شود)<Input.TextArea value={reason} onChange={e => setReason(e.target.value)} /></label>}

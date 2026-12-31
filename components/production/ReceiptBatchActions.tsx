@@ -3,7 +3,7 @@ import { Alert, Button, InputNumber, Modal, Space } from 'antd';
 import { supabase } from '../../supabaseClient';
 import { receiptChangedEvent, receiptError } from '../../utils/productionReceipts';
 import { displayQuantity, operationRejected } from '../../utils/operationError';
-import { isHeldReceipt, lineQuality, pendingReceiptAmount, receiptQualityPayload,
+import { hasPendingReceipt, lineQuality, pendingReceiptAmount, receiptQualityPayload,
   validateReceiptAmounts, type ProductionReceipt, type ReceiptQuality } from '../../utils/productionReceiptModel';
 import ReceiptQualityFields from './ReceiptQualityFields';
 
@@ -25,7 +25,7 @@ export default function ReceiptBatchActions({ receipts, onChanged }: { receipts:
   const inFlight = useRef(false);
   const eligible = (action: Mode) => receipts.filter(r => !r.returned_at && (action === 'send'
     ? r.status === 'draft' && r.can_send
-    : ['sent', 'partial'].includes(r.status) && r.can_receive && !isHeldReceipt(r)));
+    : ['sent', 'partial'].includes(r.status) && r.can_receive && hasPendingReceipt(r)));
 
   function open(action: Mode) {
     setMode(action); setRows(eligible(action)); setAmounts({}); setQuality({}); setRetry(null); setError('');
@@ -98,6 +98,7 @@ export default function ReceiptBatchActions({ receipts, onChanged }: { receipts:
         {line.source_label && <span> · بستهٔ مبدأ {line.source_label}</span>}
         <p>ارسال {displayQuantity(line.sent)} · دریافت قبلی {displayQuantity(line.received)}
           {r.source_task_id && <> · قرنطینه {displayQuantity(line.quarantined ?? 0)}</>}
+          {Number(line.scrapped) > 0 && <> · ضایعات {displayQuantity(line.scrapped!)}</>}
           {mode === 'receive' && <> · ماندهٔ قابل دریافت {displayQuantity(pendingReceiptAmount(line))}</>} {line.unit}</p>
         {mode === 'receive' && pendingReceiptAmount(line) > 0 && <>
           <label>کل دریافت این نوبت ({line.unit}) <InputNumber aria-label={`دریافت گروهی ${line.product_name}`}

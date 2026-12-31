@@ -11,7 +11,7 @@ export type WorkerTaskContext = {
  onHold:boolean;orderComplete:boolean;canSubmit:boolean;canComplete:boolean;
 };
 export type WorkerOutputRow = {
- key:string;routeId:string;name:string;unit:string;perItem:number;planned:number;drafted:number;sent:number;received:number;quarantined?:number;remaining:number;
+ key:string;routeId:string;name:string;unit:string;perItem:number;planned:number;drafted:number;sent:number;received:number;quarantined?:number;scrapped?:number;replacementDue?:number;remaining:number;
  materialName?:string;destination:WorkerStageTask|null;patternCode?:string;routeCode?:string;productId?:string;issue?:string;issues?:string[];
 };
 const round=(value:number)=>Number(value.toFixed(9));
@@ -58,25 +58,32 @@ export function workerTaskOutputs(context:WorkerTaskContext) {
     if(!destination.production_shelf_id?.trim())issues.push(`قفسهٔ مقصد در مرحلهٔ «${destination.name}» تعیین نشده است.`);
     else if(destination.production_shelf_id===context.task.production_shelf_id)issues.push('قفسهٔ مبدأ و مقصد یکسان است. مسئول تولید برای این دو مرحله قفسه‌های جدا انتخاب کند.');
    }
-   let drafted=0,sent=0,received=0,quarantined=0;
+   let drafted=0,sent=0,received=0,quarantined=0,scrapped=0,replacementDue=0;
    for(const receipt of receipts) {
     if(receipt.destination_task_id!==destination?.id)continue;
     if(part.patternCode) {
+     if(receipt.route_id&&receipt.route_id!==route.id)continue;
      for(const line of receipt.lines.filter(l=>productId&&l.pattern_code===part.patternCode&&l.product_id===productId)) {
       if(receipt.status==='draft')drafted+=Number(line.sent);else sent+=Number(line.sent);
       received+=Number(line.received);
       quarantined+=Number(line.quarantined??0);
+      scrapped+=Number(line.scrapped??0);
+      replacementDue+=Number(line.replacement_due??0);
      }
     } else if(receipt.route_id===route.id) {
      if(receipt.status==='draft')drafted+=Number(receipt.route_quantity||0);else sent+=Number(receipt.route_quantity||0);
      received+=receipt.lines.reduce((sum,l)=>sum+Number(l.received),0);
+     scrapped+=receipt.lines.reduce((sum,l)=>sum+Number(l.scrapped??0),0);
+     replacementDue+=receipt.lines.reduce((sum,l)=>sum+Number(l.replacement_due??0),0);
      quarantined+=receipt.lines.reduce((sum,l)=>sum+Number(l.quarantined??0),0);
     }
    }
    const planned=round(Number(part.perItem)*Number(context.quantity));
    if(!Number.isFinite(planned)||planned<=0)issues.push('تعداد موردنیاز در شناسنامه معتبر نیست.');
    rows.push({key:JSON.stringify([route.id,part.patternCode||'']),routeId:route.id,name:part.name,unit:part.unit,perItem:Number(part.perItem),
-    planned,drafted:round(drafted),sent:round(sent),received:round(received),quarantined:round(quarantined),remaining:round(Math.max(0,planned-drafted-sent)),destination,
+    planned,drafted:round(drafted),sent:round(sent),received:round(received),quarantined:round(quarantined),
+    scrapped:round(scrapped),replacementDue:round(Math.max(0,replacementDue-drafted)),
+    remaining:round(Math.max(0,planned-drafted-sent+scrapped)),destination,
     patternCode:part.patternCode,routeCode:routeCode&&routeCode!==part.name?routeCode:undefined,
     productId,materialName:material?.product_name||route.materialName,
     issues,issue:issues.join(' ')||undefined});
@@ -86,7 +93,7 @@ export function workerTaskOutputs(context:WorkerTaskContext) {
 }
 export function workerOutputProgress(rows:WorkerOutputRow[],quantity:number) {
  // A whole product requires every output, even when they go to different recipients.
- const completed=(key:'sent'|'received')=>rows.length?Math.min(quantity,Math.floor(Math.min(...rows.map(row=>row.perItem>0?row[key]/row.perItem:0))+1e-9)):0;
+ const completed=(key:'sent'|'received')=>rows.length?Math.min(quantity,Math.floor(Math.min(...rows.map(row=>row.perItem>0?(row[key]-(key==='sent'?row.scrapped??0:0))/row.perItem:0))+1e-9)):0;
  return {sentProducts:completed('sent'),acceptedProducts:completed('received')};
 }
 export type WorkerOutputCommand={task_id:string;request_key:string;rows:({route_id:string;quantity:number}|{route_id:string;patterns:{code:string;quantity:number;bundle_id:string}[]})[]};
@@ -101,7 +108,7 @@ export function workerOutputCommand(context:WorkerTaskContext,amounts:Record<str
   if(!Number.isFinite(quantity))throw issue('مقدار خروجی را به‌صورت عدد وارد کنید.');
   if(quantity<0)throw issue('مقدار خروجی نمی‌تواند منفی باشد.');
   if(quantity>row.remaining+1e-9)
-   throw issue(`خروجی ${displayQuantity(quantity)} ${row.unit} از ماندهٔ سفارش ${displayQuantity(row.remaining)} ${row.unit} بیشتر است. نیاز ${displayQuantity(row.planned)}، ارسال‌شده ${displayQuantity(row.sent)}، پیش‌نویس ${displayQuantity(row.drafted)} ${row.unit}.`);
+   throw issue(`خروجی ${displayQuantity(quantity)} ${row.unit} از ماندهٔ سفارش ${displayQuantity(row.remaining)} ${row.unit} بیشتر است. نیاز ${displayQuantity(row.planned)}، ارسال‌شده ${displayQuantity(row.sent)}، ضایعات قطعی ${displayQuantity(row.scrapped??0)}، پیش‌نویس ${displayQuantity(row.drafted)} ${row.unit}.`);
   if(['عدد','بسته'].includes(row.unit)&&!Number.isInteger(quantity))throw issue(`مقدار واردشده ${displayQuantity(quantity)} است. تعداد قطعه یا بسته باید عدد صحیح باشد.`);
   if(quantity===0)continue;
   if(row.issue)throw issue(row.issue);

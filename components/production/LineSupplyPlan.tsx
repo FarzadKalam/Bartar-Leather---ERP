@@ -111,12 +111,14 @@ export function SupplyExplanation({plan,title=false}:{plan:LinePlan;title?:boole
     {title&&<strong>{plan.name}</strong>} برای محاسبهٔ نیاز از انبار، کالا، مسیر، مرحله و قفسهٔ همهٔ خطوط را بررسی کنید.
   </div>;
   const fmt=(value:number)=>lineQuantity(value,stock);
+  const replacement=plan.rows.reduce((sum,item)=>sum+Number(item.replacement_material??0),0);
   const reserved=stock.reservations.filter(row=>row.reserved>0);
   const one=reserved.length===1?reserved[0]:null;
   return <article className="supply-explanation" dir="rtl">
     {title&&<strong className="supply-name">{plan.name}</strong>}
     <div className="supply-result">
-      <span>نیاز شناسنامه <b>{fmt(plan.required)}</b></span>
+      <span>نیاز شناسنامه <b>{fmt(plan.required-replacement)}</b></span>
+      {replacement>0&&<span>مواد جایگزینی ضایعات <b>{fmt(replacement)}</b></span>}
       <span>تأمین از ماندهٔ آزاد <b>{fmt(plan.allocatable)}</b></span>
       <span>درخواست تازه از انبار <b>{fmt(plan.shortage)}</b></span>
     </div>
@@ -130,6 +132,7 @@ export function SupplyExplanation({plan,title=false}:{plan:LinePlan;title?:boole
       {stock.unavailable_stock>0&&<> {fmt(stock.unavailable_stock)} قابل تخصیص نیست.</>}
       {plan.allocatable>0&&<> پیش از مصرف، {fmt(plan.allocatable)} را در کارِ مرحله تخصیص دهید.</>}
     </p>
+    {replacement>0&&<p>نیاز کل با احتساب جایگزینی ضایعات قطعی {fmt(plan.required)} است.</p>}
     {plan.remaining!==plan.required&&<p>ماندهٔ نیاز پس از مصرف {fmt(plan.remaining)}</p>}
     {plan.covered>0&&<p>از موجودی خود سفارش {fmt(plan.covered)} تأمین می‌شود.</p>}
     {(plan.transit>0||plan.drafts>0)&&<p>برای همین نیاز {fmt(plan.transit)} در راه و {fmt(plan.drafts)} در پیش‌نویس است. این مقدارها از درخواست تازه کم شده‌اند و هنوز تحویل گرفته نشده‌اند.</p>}
