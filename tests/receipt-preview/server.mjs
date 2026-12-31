@@ -17,11 +17,15 @@ async function installSupplyPreview(fixture,scenario){
   const next=await stageSupplyPreview(fixture);
   await installHistory(db);
   for(const name of ['20261203_pattern_materials','20261209_production_progress','20261210_worker_material_cases',
-    '20261211_production_station_inventory','20261212_station_material_batches',
-    '20261220_stage_supply_delivery','20261221_stage_supply_surplus']){
+    '20261211_production_station_inventory','20261212_station_material_batches','20261214_station_inventory_manager',
+    '20261220_stage_supply_delivery','20261221_stage_supply_surplus',
+    '20261231_station_lot_cases','20261231_station_movement_types']){
     await db.exec(await readFile(new URL('../../migrations/'+name+'.sql',import.meta.url),'utf8'));
   }
-  if(scenario==='unknown'){
+  if(scenario==='station-lots'){
+    await next.receive(await next.warehouse(next.order,next.task,4));
+    await next.receive(await next.warehouse(next.order,next.task,3));
+  }else if(scenario==='unknown'){
     await db.query("update production_orders set production_stages_draft='[]' where id=$1",[next.order]);
   }else if(scenario==='covered'){
     // An earlier order left two units of reusable stock in the station.

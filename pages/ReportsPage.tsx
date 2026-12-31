@@ -1,3 +1,4 @@
+import { stationCaseOrigins, stationMovement } from '../utils/stationMovementReport';
 import ResizableTable from '../components/ResizableTable';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App, Button, Card, Empty, Input, InputNumber, Select, Spin, Statistic, Tag } from 'antd';
@@ -25,7 +26,7 @@ const REPORTS: ReportDefinition[] = [
   {
     id: 'movements', title: 'گردش موجودی', description: 'دفتر گردش ورود، خروج و جابه‌جایی بسته‌ها', dateKey: 'delivered_at',
     columns: [
-      { key: 'delivered_at', title: 'تاریخ تحویل', kind: 'date' }, { key: 'transfer_type_label', title: 'نوع تردد', kind: 'status' }, { key: 'product', title: 'محصول' }, { key: 'bundle', title: 'بسته محصول' },
+      { key: 'delivered_at', title: 'تاریخ تحویل', kind: 'date' }, { key: 'transfer_type_label', title: 'نوع تردد', kind: 'status' }, { key: 'production_order', title: 'سفارش تولید' }, { key: 'product', title: 'محصول' }, { key: 'bundle', title: 'بسته محصول' }, { key: 'case_bundle', title: 'بستهٔ مبدأ پرونده' },
       { key: 'from_shelf', title: 'قفسه برداشت' }, { key: 'to_shelf', title: 'قفسه ورود' }, { key: 'delivered_qty', title: 'مقدار اصلی', kind: 'number' }, { key: 'main_unit', title: 'واحد اصلی' }, { key: 'required_qty', title: 'مقدار فرعی', kind: 'number' }, { key: 'sub_unit', title: 'واحد فرعی' }, { key: 'registrar', title: 'ثبت کننده' },
     ],
   },
@@ -40,7 +41,7 @@ const REPORTS: ReportDefinition[] = [
     id: 'production_flow', title: 'مصرف و خروجی تولید', description: 'گردش کالاهای مرتبط با تولید و مراحل تولید', dateKey: 'delivered_at',
     columns: [
       { key: 'delivered_at', title: 'تاریخ تحویل', kind: 'date' }, { key: 'transfer_type_label', title: 'نوع حرکت', kind: 'status' }, { key: 'production_order', title: 'سفارش تولید' },
-      { key: 'product', title: 'محصول' }, { key: 'bundle', title: 'بسته محصول' }, { key: 'from_shelf', title: 'مبدا' }, { key: 'to_shelf', title: 'مقصد' }, { key: 'delivered_qty', title: 'مقدار اصلی', kind: 'number' }, { key: 'main_unit', title: 'واحد اصلی' }, { key: 'required_qty', title: 'مقدار فرعی', kind: 'number' }, { key: 'sub_unit', title: 'واحد فرعی' },
+      { key: 'product', title: 'محصول' }, { key: 'bundle', title: 'بسته محصول' }, { key: 'case_bundle', title: 'بستهٔ مبدأ پرونده' }, { key: 'from_shelf', title: 'مبدا' }, { key: 'to_shelf', title: 'مقصد' }, { key: 'delivered_qty', title: 'مقدار اصلی', kind: 'number' }, { key: 'main_unit', title: 'واحد اصلی' }, { key: 'required_qty', title: 'مقدار فرعی', kind: 'number' }, { key: 'sub_unit', title: 'واحد فرعی' },
     ],
   },
   {
@@ -216,9 +217,12 @@ const ReportsPage: React.FC = () => {
         if (generation !== reportGeneration.current) return;
         if (error) throw error;
         const productionOnly = reportId === 'production_flow';
-        setRows((data || []).filter((row: any) => !productionOnly || ['production', 'production_stage'].includes(String(row.transfer_type))).map((row: any) => {
+        const caseOrigins = stationCaseOrigins(data || []);
+        setRows((data || []).filter((row: any) => !productionOnly || ['production', 'production_stage'].includes(String(row.transfer_type)) || !!(row.material_case_id && row.production_order_id && ['stock_adjustment','waste'].includes(row.transfer_type))).map((row: any) => {
           const productMeta = lookups.productDetails.get(String(row.product_id)) || {};
-          return { ...row, key: row.id, delivered_at: row.delivered_at || row.created_at, transfer_type_label: TRANSFER_TYPE_LABELS[row.transfer_type] || row.transfer_type || '-', main_unit: row.main_unit || productMeta.main_unit || '-', sub_unit: row.sub_unit || productMeta.sub_unit || '-', registrar: lookups.assigneeLabel(row.created_by || row.sender_id, row.created_by ? 'user' : 'user'), product: lookups.products.get(String(row.product_id)) || '-', bundle: lookups.bundles.get(String(row.bundle_id)) || '-', from_shelf: lookups.shelves.get(String(row.from_shelf_id)) || '-', to_shelf: lookups.shelves.get(String(row.to_shelf_id)) || '-', production_order: lookups.orders.get(String(row.production_order_id)) || '-' };
+          const station = stationMovement(row, caseOrigins);
+          const caseBundle = station?.originalBundle;
+          return { ...row, key: row.id, case_bundle: caseBundle ? lookups.bundles.get(caseBundle) || caseBundle : '-', delivered_at: row.delivered_at || row.created_at, transfer_type_label: station?.label || TRANSFER_TYPE_LABELS[row.transfer_type] || row.transfer_type || '-', main_unit: row.main_unit || productMeta.main_unit || '-', sub_unit: row.sub_unit || productMeta.sub_unit || '-', registrar: lookups.assigneeLabel(row.created_by || row.sender_id, row.created_by ? 'user' : 'user'), product: lookups.products.get(String(row.product_id)) || '-', bundle: lookups.bundles.get(String(row.bundle_id)) || '-', from_shelf: lookups.shelves.get(String(row.from_shelf_id)) || '-', to_shelf: lookups.shelves.get(String(row.to_shelf_id)) || '-', production_order: lookups.orders.get(String(row.production_order_id)) || '-' };
         }));
       }
     } catch (error: any) {

@@ -20,6 +20,7 @@
                             "noCheck":  true
                         },
     "include":  [
+                    "tests/stationMovementReport.test.ts",
                     "tests/lineSupplyPlan.test.ts",
                     "tests/productionStageDisplay.test.ts",
                     "tests/productionReceiptModel.test.ts",
