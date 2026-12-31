@@ -45,6 +45,7 @@ import { saveReceiptDrafts, confirmLegacyReceipt, productionTransitShelf, receip
 import { materialGroupKey, stageKey, warehouse } from '../utils/productionStagePlan';
 import ProductionReceiptBoard from '../components/production/ProductionReceiptBoard';
 import {OrderSupplyPanel} from '../components/production/LineSupplyPlan';
+import {canReadOrderMoves} from '../utils/legacyOrderSupply';
 import { CREATE_NEW_BUNDLE_VALUE, USE_SOURCE_BUNDLE_VALUE, hasTargetBundleSelection, isCreateNewBundleValue, isUseSourceBundleValue } from '../utils/productionBundles';
 import { loadDestinationBundleOptions, type DestinationBundleOption } from '../utils/destinationBundleOptions';
 import { getAllowNegativeInventory } from '../utils/companySettings';
@@ -256,6 +257,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
   const [isSavingQuantities, setIsSavingQuantities] = useState(false);
   const [isStartingGroup, setIsStartingGroup] = useState(false);
   const [canEditGroup, setCanEditGroup] = useState(false);
+  const [movesReadable,setMovesReadable]=useState(false);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
 
   const [groupId, setGroupId] = useState<string | null>(routeGroupId || null);
@@ -470,6 +472,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
   );
 
   const loadPermission = useCallback(async () => {
+    setMovesReadable(false);
     try {
       const { data: authData } = await supabase.auth.getUser();
       const user = authData?.user;
@@ -481,15 +484,18 @@ const ProductionGroupOrderWizard: React.FC = () => {
       if (companion) {
         const {data,error}=await supabase.rpc('can_place_production_order');
         setCanEditGroup(!error && data === true);
-        return;
+        if(error||data!==true)return;
       }
       const { data: profile } = await supabase.from('profiles').select('role_id').eq('id', user.id).maybeSingle();
       if (!profile?.role_id) {
-        setCanEditGroup(true);
+        if(!companion)setCanEditGroup(true);
+        setMovesReadable(!!profile);
         return;
       }
       const { data: role } = await supabase.from('org_roles').select('permissions').eq('id', profile.role_id).maybeSingle();
       const perms = (role?.permissions || {}) as Record<string, any>;
+      setMovesReadable(!!role&&canReadOrderMoves(perms.production_orders));
+      if(companion)return;
       const orderEdit = perms?.production_orders?.edit !== false;
       const groupEdit = perms?.production_group_orders?.edit !== false;
       setCanEditGroup(orderEdit && groupEdit);
@@ -3049,7 +3055,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
   const renderStartStep = () => (
     <Card className="rounded-2xl">
       {!startStepPreparing && startFormMode==='list' && groupStatus!=='completed' && selectedOrderIds.length>0 &&
-        <OrderSupplyPanel orderIds={selectedOrderIds}/>}
+        <OrderSupplyPanel orderIds={selectedOrderIds} orders={movesReadable?selectedOrderRows:[]}/>}
       <ProductionReceiptBoard orderIds={selectedOrderIds} refreshRef={refreshReceiptBoard} />
       <div className="space-y-4">
         <div className="rounded-xl border border-gray-200 bg-gray-50 p-3 text-xs text-gray-600">
@@ -3113,6 +3119,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
               inline
               open
               supplyOrderIds={selectedOrderIds}
+              supplyOrders={movesReadable?selectedOrderRows:[]}
               loading={isStartingGroup}
               materials={startMaterials}
               orderName={groupName || 'سفارش گروهی'}

@@ -49,6 +49,25 @@ const item = {
       }
       calls.push(body.args);
       if (state === 'denied') return route.fulfill({ json: { error: {code: '42501', message: 'hidden'} } });
+      if (state === 'review' || state === 'review-many') {
+        const items = [{ ...item, order_code:'MFG-2611-7573', legacy_review:true, legacy_quantity:20*ft,
+          reusable_stock:0, shortage:20*ft, can_allocate:0 }];
+        const products = { leather:{ ...leather, line_stock:20*ft, free_stock:0, reserved_stock:0,
+          unavailable_stock:20*ft, reservations:[], shelves:[] } };
+        if (state === 'review-many') {
+          for (const id of ['other-1','other-2']) {
+            items.push({...item,product_id:id,name:'مادهٔ دیگر ' + id});
+            products[id] = leather;
+          }
+        }
+        return route.fulfill({json:{data:{items,missing:[],products}}});
+      }
+      if (state === 'mixed') {
+        const pad = {...item, product_id:'pad', name:'قدک ۱۵۰۰', stage:'برش لیزر', shelf_id:'laser',
+          required:1340000, remaining:1340000, reusable_stock:0, shortage:1340000, can_allocate:0};
+        const products = {leather, pad:{...leather, category:'accessory', sub_unit:unit}};
+        return route.fulfill({json:{data:{items:[item,pad],missing:[],products}}});
+      }
       if (state === 'many') {
         const ids = ['one','two','three'];
         const items = ids.map(id=>({...item,product_id:id,name:'چرم ' + id}));
@@ -132,9 +151,44 @@ const item = {
     await toggle.click();
     await expectAmounts('۲۰','۲');
     assert.equal(calls.length,6,'refresh on reopen');
+
+    for (const mode of ['review','review-many']) {
+      state = mode;
+      await refresh.click();
+      const review = panel.locator('.supply-explanation[role="status"]');
+      await review.getByText(/درخواست تکراری ثبت نکنید/).waitFor();
+      const message = await review.innerText();
+      assert.match(message,/MFG-2611-7573/);
+      assert.match(message,/مقدار حواله\s+۲۰ فوت مربع/);
+      assert.equal(await review.locator('.supply-result').count(),0);
+      assert.equal(await result.count(),mode === 'review' ? 0 : 2);
+      assert.equal(await summaries.count(),mode === 'review' ? 0 : 2);
+      assert.doesNotMatch((await panel.innerText()),/درخواست (?:تازه )?از انبار\s+۲۰ فوت مربع/);
+      await checkWidths();
+    }
+
+    state = 'denied';
+    await page.goto(origin + '/?legacy');
+    await panel.getByText('MFG-2611-1431').waitFor();
+    const legacy = await panel.innerText();
+    assert.match(legacy,/قدک ۱۵۰۰/);
+    assert.match(legacy,/۱٬۳۴۰٬۰۰۰ میلیمتر مربع/);
+    assert.match(legacy,/درخواست تکراری ثبت نکنید/);
+    assert.doesNotMatch(legacy,/دسترسی|درخواست تازه از انبار/);
+    assert.equal(await result.count(),0);
+    await checkWidths();
+    assert.equal(calls.length,8,'the visible pre-route order needs no inventory RPC');
+
+    state = 'mixed';
+    await page.goto(origin + '/?mixed');
+    await panel.getByText('MFG-2611-1431').waitFor();
+    await expectAmounts('۲۰','۲');
+    assert.equal(await result.count(),1,'the SKU shared with a pre-route order must not have a group request');
+    assert.equal(calls.length,9,'mixed selection issues one read for the routed order only');
+    await checkWidths();
     for (const call of calls) assert.deepEqual(call, { order_keys: ['order-new'] });
     assert.deepEqual(errors, []);
-    console.log('PASS order supply in square feet, named reservation, shared surplus, missing data, denied access and mobile widths.');
+    console.log('PASS order supply, legacy 1431 and 7573 warnings, mixed orders, compact cards, delegated stock, denied access and mobile widths.');
   } finally {
     await browser?.close();
     await server.close();

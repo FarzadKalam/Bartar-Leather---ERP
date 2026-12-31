@@ -35,6 +35,66 @@ function checkLine(report, warehouse, line, reserved, free, transit = 0, unavail
   }
 }
 
+async function verifyLegacyReview(order, draft) {
+  // Roll back all historical fixtures, including the role changes.
+  await db.exec('begin');
+  try {
+    await user(ids.receiver);
+    const target = randomUUID();
+    const move = {client_key:'old:1', product_id:ids.product, to_shelf_id:ids.stage,
+      target_bundle_id:target, unit:'سانتیمتر طول', quantity:9};
+    const moves = rows => db.query('update production_orders set production_moves=$1::jsonb where id=$2',
+      [JSON.stringify(rows),order.order]);
+    const transfer = bundle => db.query(`insert into stock_transfers(transfer_type,product_id,delivered_qty,
+      production_order_id,to_shelf_id,target_bundle_id) values ('production_stage',$1,9,$2,$3,$4)`,
+      [ids.product,order.order,ids.stage,bundle]);
+    const item = async () => (await orders(order.order)).items[0];
+    await moves([move]);
+    assert.equal((await item()).legacy_review,false,'a JSON move alone cannot prove a posting');
+    await transfer(target);
+    await transfer(target);
+    for (const mismatch of [{client_key:''},{quantity:0},{quantity:'invalid'},{unit:'عدد'},
+      {target_bundle_id:randomUUID()},{to_shelf_id:ids.source},{product_id:randomUUID()}]) {
+      await moves([{...move,...mismatch}]);
+      assert.equal((await item()).legacy_review,false,JSON.stringify(mismatch));
+    }
+    await moves([move,move]);
+    for (const row of [await item(),(await task(order.task)).items[0]]) {
+      assert.deepEqual([row.legacy_review,row.legacy_quantity,row.shortage,row.can_allocate],
+        [true,9,11,12],'retries count once and never change shortage or allocation');
+    }
+    const editing = (await receipt(draft.id)).items[0];
+    assert.deepEqual([editing.legacy_review,editing.legacy_quantity,editing.shortage],[true,9,18]);
+    await db.exec("set local test.deny_view='products'");
+    for (const row of [(await task(order.task)).items[0],(await receipt(draft.id)).items[0]]) {
+      assert.equal(row.legacy_review,true);
+      assert.ok(!('legacy_quantity' in row),'only the warning may be disclosed');
+    }
+    await db.exec("set local test.deny_view=''");
+    await db.query(`update org_roles set permissions='{"production_orders":{"fields":{"production_moves":false}}}'
+      where id=$1`, [ids.role]);
+    assert.ok(!('legacy_quantity' in await item()));
+    await db.query("update org_roles set permissions='{}' where id=$1",[ids.role]);
+    const modern = (await db.query(`select target_bundle_id from stage_material_allocations
+      where product_id=$1 and returned_at is null union all select target_bundle_id from production_receipt_lines
+      where product_id=$1 and received>0 and target_bundle_id is not null`,[ids.product])).rows;
+    assert.ok(modern.length>=2);
+    for (const {target_bundle_id} of modern) {
+      await transfer(target_bundle_id);
+      await moves([{...move,target_bundle_id}]);
+      const row = await item();
+      assert.deepEqual([row.legacy_review,'legacy_quantity' in row],[false,false],
+        'a modern receipt or allocation already accounts for this lot');
+    }
+    await db.query('update products set org_id=$1 where id=$2',[randomUUID(),ids.product]);
+    const hidden = (await orders(order.order)).missing[0];
+    assert.equal(hidden.selected_hidden,true);
+    assert.equal(hidden.product_id,null);
+  } finally {
+    await db.exec('rollback');
+  }
+}
+
 try {
   const current = await stageSupplyPreview(fixture);
   const { warehouse, receive, nextOrder, complete } = current;
@@ -84,9 +144,15 @@ try {
   for (const mode of ['--apply','--installed']) {
     await db.exec(execFileSync(process.execPath,['scripts/release-2260-report.mjs',mode],{encoding:'utf8'}));
   }
+  for (const mode of ['--apply','--installed']) {
+    await db.exec(execFileSync(process.execPath,['scripts/release-2261-report.mjs',mode],{encoding:'utf8'}));
+  }
   await user(ids.receiver);
   await db.query("update production_orders set system_code='MFG-TARGET' where id=$1",[next.order]);
   await db.exec(migration);
+  const reviewMigration = await sql('20261231_legacy_supply_review');
+  await db.exec(reviewMigration);
+  await db.exec(reviewMigration);
 
   // Reporting cannot create a draft, allocate stock or change an order.
   await db.exec('begin read only; set local role authenticated');
@@ -125,6 +191,8 @@ try {
   assert.deepEqual([planned.drafted, planned.in_transit, planned.shortage], [7, 0, 11]);
   const editing = (await receipt(draft.id)).items[0];
   assert.equal(editing.shortage, 18, 'the draft being edited cannot count as its own coverage');
+  await verifyLegacyReview(next,draft);
+  assert.equal((await orders(next.order)).items[0].legacy_review,false,'rollback cleared legacy fixtures');
   checkLine(await product(), 60, 30, 18, 12);
   await action(draft.id, draft.revision, 'send');
   await user(ids.receiver);

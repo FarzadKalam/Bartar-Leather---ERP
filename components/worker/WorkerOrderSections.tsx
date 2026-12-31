@@ -10,9 +10,14 @@ type TaskSections = { context: WorkerTaskContext; pending: WorkerOutputRow[] };
 export function WorkerOrderMaterials({ context, pending, items, refreshButton, allocation }: TaskSections & SupplyView) {
   const incoming = context.receipts.filter(r => r.order_id === context.orderId &&
     r.destination_task_id === context.task.id && !r.returned_at && ['received', 'partial'].includes(r.status));
-  const gaps = items.filter(item => item.remaining > item.own_stock);
+  const reviews = items.filter(item => item.legacy_review);
+  const gaps = items.filter(item => !item.legacy_review && item.remaining > item.own_stock);
   const stock = items.filter(item => item.own_stock > 0 || item.consumed > 0);
   return <>
+    {reviews.map(item => <article key={item.product_id}>
+      <h3>{item.name}</h3>
+      <ItemSupplyExplanation item={item}/>
+    </article>)}
     <details className="worker-section worker-stock">
       <summary>دریافتی و موجودی من <span>{workerNumber(incoming.length)} رسید</span></summary>
       {refreshButton}
@@ -20,10 +25,10 @@ export function WorkerOrderMaterials({ context, pending, items, refreshButton, a
         <h3>{item.name}</h3>
         <strong>موجودی این سفارش در مرحله: {workerNumber(item.own_stock)} {item.unit}</strong>
         <p>مصرف ثبت‌شده {workerNumber(item.consumed)} {item.unit}</p>
-        <p>ماندهٔ قابل تخصیص به سفارش بعدی {workerNumber(item.own_free)} {item.unit}</p>
-        {item.stock&&item.remaining<=item.own_stock&&<ItemSupplyExplanation item={item}/>}
+        {!item.legacy_review&&<p>ماندهٔ قابل تخصیص به سفارش بعدی {workerNumber(item.own_free)} {item.unit}</p>}
+        {!item.legacy_review&&item.stock&&item.remaining<=item.own_stock&&<ItemSupplyExplanation item={item}/>}
       </article>)}
-      {!stock.length && <p>موجودی مواد اولیه برای این سفارش در این مرحله ثبت نشده است.</p>}
+      {!stock.length && !reviews.length && <p>موجودی مواد اولیه برای این سفارش در این مرحله ثبت نشده است.</p>}
       {!!context.bundles.length && <details>
         <summary>موجودی بسته‌های دریافتی در قفسه</summary>
         {context.bundles.map(bundle => <p key={bundle.id}>بستهٔ {bundle.label} · {workerNumber(bundle.stock)} {bundle.unit}</p>)}
@@ -37,7 +42,7 @@ export function WorkerOrderMaterials({ context, pending, items, refreshButton, a
         </p>)}
       </article>)}
     </details>
-    <details className="worker-section worker-shortages" open={gaps.length > 0}>
+    {(!reviews.length || gaps.length > 0) && <details className="worker-section worker-shortages" open={gaps.length > 0}>
       <summary>کسری مواد <span>{workerNumber(gaps.length)} قلم</span></summary>
       {!gaps.length && <p>{items.length ? 'موجودی این سفارش برای ماندهٔ نیاز مواد کافی است.' : 'نیاز مستقیم به مواد اولیه برای این مرحله ثبت نشده است.'}</p>}
       {!context.orderComplete && <SupplyWarnings items={gaps} rows={pending}/>}
@@ -53,7 +58,7 @@ export function WorkerOrderMaterials({ context, pending, items, refreshButton, a
         </>}
         {allocation(item)}
       </article>)}
-    </details>
+    </details>}
   </>;
 }
 

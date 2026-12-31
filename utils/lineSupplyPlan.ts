@@ -39,7 +39,7 @@ export function lineSupplyPlans(items:StageSupplyItem[]): Map<string,LinePlan> {
     plan.covered+=own;
     plan.transit+=transit;
     plan.drafts+=drafts;
-    if(!item.shelf_id||!item.stage||!item.stock) {
+    if(item.legacy_review||!item.shelf_id||!item.stage||!item.stock) {
       plan.incomplete=true;
       continue;
     }

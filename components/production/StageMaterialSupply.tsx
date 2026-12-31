@@ -23,7 +23,7 @@ export default function StageMaterialSupply({taskId,canAllocate=true,online=true
  const eventRefresh=useRef<Promise<void>>();
  async function refresh(){const current=++generation.current;setLoading(true);setError('');try{const data=await load(taskId);if(current!==generation.current)return;setItems(data);setAmounts(Object.fromEntries(data.map(x=>[x.product_id,x.can_allocate])));}catch(e:any){if(current===generation.current)setError(e.message);}finally{if(current===generation.current)setLoading(false);}}
  useEffect(()=>{void refresh();const changed=()=>{eventRefresh.current=refresh();};window.addEventListener(receiptChangedEvent,changed);return()=>{generation.current++;window.removeEventListener(receiptChangedEvent,changed);};},[taskId,load,refreshVersion]);
- async function useStock(item:StageSupplyItem){if(inFlight.current||disabled||!online||!canAllocate)return;
+ async function useStock(item:StageSupplyItem){if(item.legacy_review||inFlight.current||disabled||!online||!canAllocate)return;
   const quantity=amounts[item.product_id]||0;if(quantity<=0)return;
   const signature=JSON.stringify([taskId,item.product_id,quantity]);if(retry.current?.signature!==signature)retry.current={signature,command:{task_id:taskId,product_id:item.product_id,quantity,request_key:crypto.randomUUID()}};
   inFlight.current=true;setBusy(item.product_id);setError('');setSuccess('');
@@ -38,7 +38,7 @@ export default function StageMaterialSupply({taskId,canAllocate=true,online=true
  }
  const refreshButton=<Button disabled={!!busy||!online||loading} onClick={()=>void refresh()}>تازه‌سازی موجودی</Button>;
  const feedback=<>{error&&<Alert type="error" message={error}/>} {success&&<Alert type="success" role="status" message={success}/>}</>;
- const allocation=(item:StageSupplyItem)=>item.can_allocate>0&&<>
+ const allocation=(item:StageSupplyItem)=>!item.legacy_review&&item.can_allocate>0&&<>
   <p>ابتدا ماندهٔ آزاد را به این سفارش اختصاص دهید تا قابل مصرف شود.</p>
   <label>مقدار استفاده از مانده ({item.unit}) <InputNumber aria-label={`تخصیص ${item.name}`} min={0} max={item.can_allocate} precision={['عدد','بسته'].includes(item.unit)?0:6} value={amounts[item.product_id]} disabled={disabled||!!busy||!canAllocate||!online} onChange={v=>setAmounts(a=>({...a,[item.product_id]:Number(v||0)}))}/></label>
   <Button className="m-2" loading={busy===item.product_id} disabled={disabled||!!busy||!canAllocate||!online||loading||!!error||!(amounts[item.product_id]>0)} onClick={()=>void useStock(item)}>استفاده از ماندهٔ موجود</Button>
@@ -49,7 +49,7 @@ export default function StageMaterialSupply({taskId,canAllocate=true,online=true
   {!loading&&!error&&renderSummary?.(items)}
   <Spin spinning={loading}>{items.map(item=><article key={item.product_id} className="rounded-lg border p-3 my-3">
    <strong>{item.name}</strong>
-   {item.stock?<ItemSupplyExplanation item={item}/>:<>
+   {item.legacy_review||item.stock?<ItemSupplyExplanation item={item}/>:<>
    <p>نیاز کل {workerNumber(item.required)} · ماندهٔ نیاز این سفارش {workerNumber(item.remaining)} {item.unit}</p>
    {item.consumed!=null&&<p>مصرف ثبت‌شده {workerNumber(item.consumed)} {item.unit}</p>}
    <p>موجودی این سفارش در مرحله: {workerNumber(item.own_stock)} | ماندهٔ آزاد سفارش‌های دیگر: {workerNumber(item.reusable_stock)} {item.unit}</p>
@@ -59,6 +59,6 @@ export default function StageMaterialSupply({taskId,canAllocate=true,online=true
    </>}
    {allocation(item)}
   </article>)}{!loading&&!error&&!items.length&&<p>نیاز مستقیم به مواد خام برای این مرحله تعریف نشده است.</p>}</Spin>
-  <p className="text-sm">مصرف جدا از تحویل ثبت می‌شود. پس از کنارگذاشتن نیاز هر سفارش، ماندهٔ آزاد برای سفارش بعدی قابل تخصیص است. پیش از تخصیص، مقدار و برای چرم، جا شدن الگو را بررسی کنید. اگر موجودی واقعی با مقدار ثبت‌شده تفاوت دارد، از «شمارش و بررسی اختلاف موجودی» استفاده کنید.</p>
+  <p className="text-sm">مصرف جدا از تحویل ثبت می‌شود. {!items.some(item=>item.legacy_review)&&'پس از کنارگذاشتن نیاز هر سفارش، ماندهٔ آزاد برای سفارش بعدی قابل تخصیص است. پیش از تخصیص، مقدار و برای چرم، جا شدن الگو را بررسی کنید. '}اگر موجودی واقعی با مقدار ثبت‌شده تفاوت دارد، از «شمارش و بررسی اختلاف موجودی» استفاده کنید.</p>
  </Card>;
 }

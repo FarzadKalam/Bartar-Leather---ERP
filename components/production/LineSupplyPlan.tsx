@@ -2,6 +2,7 @@ import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {Alert,Button,Spin} from 'antd';
 import {lineQuantity,loadSupplyOverview,unavailableDetails,type LineStock,type SupplyOverview} from '../../utils/lineStock';
 import {lineSupplyPlans,type LinePlan} from '../../utils/lineSupplyPlan';
+import {legacyOrdersWithoutRoutes,type VisibleSupplyOrder} from '../../utils/legacyOrderSupply';
 import {receiptChangedEvent} from '../../utils/productionReceipts';
 import type {ReceiptSupplyItem} from '../../utils/stageSupply';
 import './lineSupply.css';
@@ -9,8 +10,12 @@ import './lineSupply.css';
 type PlanData={plans:Map<string,LinePlan>;missing:SupplyOverview['missing']};
 type Report={key:string;data?:PlanData;error?:string};
 
-export function useOrderSupply(orderIds:string[],active:boolean) {
-  const key=active?[...new Set(orderIds.filter(Boolean))].sort().join(','):'';
+export function useOrderSupply(orderIds:string[],active:boolean,orders:VisibleSupplyOrder[]=[]) {
+  const legacy=active?legacyOrdersWithoutRoutes(orderIds,orders):[];
+  const excluded=new Set(legacy.map(o=>o.id));
+  const key=active?[...new Set(orderIds.filter(id=>id&&!excluded.has(id)))].sort().join(','):'';
+  const overlap=JSON.stringify([...new Set(legacy.flatMap(o=>o.productIds))].sort());
+  const signature=key+'|'+overlap;
   const [report,setReport]=useState<Report>();
   const serial=useRef(0);
   const refresh=useCallback(async()=>{
@@ -21,13 +26,14 @@ export function useOrderSupply(orderIds:string[],active:boolean) {
       const {items,missing}=await loadSupplyOverview({order_keys:key.split(',')});
       if(n!==serial.current)return;
       const unknown=new Set(missing.flatMap(entry=>entry.product_id?[entry.product_id]:[]));
+      for(const id of JSON.parse(overlap) as string[])unknown.add(id);
       const plans=lineSupplyPlans(items);
       for(const id of unknown){const plan=plans.get(id);if(plan)plan.incomplete=true;}
-      setReport({key,data:{plans,missing}});
+      setReport({key:signature,data:{plans,missing}});
     } catch(e) {
-      if(n===serial.current)setReport({key,error:e instanceof Error?e.message:'محاسبهٔ نیاز از انبار انجام نشد.'});
+      if(n===serial.current)setReport({key:signature,error:e instanceof Error?e.message:'محاسبهٔ نیاز از انبار انجام نشد.'});
     }
-  },[key]);
+  },[key,overlap,signature]);
   useEffect(()=>{
     void refresh();
     if(!key)return;
@@ -41,21 +47,28 @@ export function useOrderSupply(orderIds:string[],active:boolean) {
       document.removeEventListener('visibilitychange',visible);
     };
   },[key,refresh]);
-  const current=report?.key===key?report:undefined;
-  return {enabled:!!key,loading:!!key&&!current,data:current?.data,error:current?.error,refresh};
+  const current=report?.key===signature?report:undefined;
+  return {enabled:!!key||legacy.length>0,legacy,hasRoutedOrders:!!key,loading:!!key&&!current,data:current?.data,error:current?.error,refresh};
 }
 
 export function SupplyHeader({report}:{report:ReturnType<typeof useOrderSupply>}) {
   if(!report.enabled)return null;
   return <div className="supply-intro" dir="rtl">
     <div><strong>نیاز به تحویل از انبار</strong>
-      <Button size="small" onClick={()=>void report.refresh()} loading={report.loading}>تازه‌سازی موجودی</Button>
+      {report.hasRoutedOrders&&<Button size="small" onClick={()=>void report.refresh()} loading={report.loading}>تازه‌سازی موجودی</Button>}
     </div>
-    <p>ماندهٔ آزاد فقط در همان مرحله و قفسه قابل تخصیص است. این برآورد رزرو ایجاد نمی‌کند. مقدار تحویل واقعی می‌تواند کمتر یا بیشتر باشد.</p>
+    {report.legacy.map(order=><Alert key={order.id} type="warning" showIcon
+      message={<>حواله‌های قدیمی <bdi>{order.label}</bdi> را پیش از درخواست دوباره بررسی کنید.</>}
+      description={<>
+        <p>در این سفارش مسیر تأمین مواد ثبت نشده است. مقدارهای زیر از حواله‌های سفارش خوانده شده‌اند. تأیید دریافت و ماندهٔ واقعی قفسه را بررسی کنید.</p>
+        {order.materials.map((row,i)=><p key={i}>{row.name} · مقدار حواله <b>{row.quantity.toLocaleString('fa-IR',{maximumFractionDigits:6})} {row.unit}</b></p>)}
+        <p>تا بررسی حواله‌ها و تعیین مسیر تأمین، نیاز خالص این سفارش مشخص نیست. برای این اقلام درخواست تکراری ثبت نکنید.</p>
+      </>}/>)}
+    {report.hasRoutedOrders&&<p>ماندهٔ آزاد فقط در همان مرحله و قفسه قابل تخصیص است. این برآورد رزرو ایجاد نمی‌کند. مقدار تحویل واقعی می‌تواند کمتر یا بیشتر باشد.</p>}
     {report.loading&&<Spin size="small" aria-label="محاسبهٔ نیاز از انبار"/>}
     {report.error&&<Alert type="warning" message={report.error} description="نیاز خالص مشخص نیست. پیش از تصمیم‌گیری، موجودی را تازه کنید."/>}
     {!!report.data?.missing.length&&<Alert type="warning" message="برای بعضی اقلام نیاز خالص مشخص نیست."
-      description={report.data.missing.map((m,i)=><div key={i}>{m.order_name} <bdi>{m.order_code}</bdi> · {m.name||'مادهٔ نامشخص'} — {m.product_id?'مسیر، مرحله و قفسه را بررسی کنید.':'کالای دقیق را در شناسنامه انتخاب کنید.'}</div>)}/>}
+      description={report.data.missing.map((m,i)=><div key={i}>{m.order_name} <bdi>{m.order_code}</bdi> · {m.name||'مادهٔ نامشخص'} — {m.selected_hidden?'کالای انتخاب‌شده در محدودهٔ این گزارش در دسترس نیست.':m.product_id?'مسیر، مرحله و قفسه را بررسی کنید.':'کالای دقیق را در شناسنامه انتخاب کنید.'}</div>)}/>}
   </div>;
 }
 
@@ -72,7 +85,26 @@ function ReservationDetails({stock}:{stock:LineStock}) {
   </>;
 }
 
+function LegacyReview({item}:{item:Partial<SupplyItem>}) {
+  const qty=(value:number)=>item.stock?lineQuantity(value,item.stock):value.toLocaleString('fa-IR',{maximumFractionDigits:6})+' '+(item.unit||'');
+  return <div dir="rtl" className="supply-explanation" role="status">
+    <strong className="supply-low">حوالهٔ قدیمی دارد. درخواست تکراری ثبت نکنید.</strong>
+    <p><bdi>{item.order_code}</bdi> {item.stage}
+      {item.required!=null&&<> · نیاز شناسنامه <b>{qty(item.required)}</b></>}
+      {item.legacy_quantity!=null&&<> · مقدار حواله <b>{qty(item.legacy_quantity)}</b></>}
+    </p>
+    {item.stock&&<p>موجودی انبار {qty(item.stock.warehouse_stock)} · کل موجودی خط {qty(item.stock.line_stock)}</p>}
+    <p>این حواله در موجودی تأییدشدهٔ این کار محاسبه نشده است. قبل از درخواست دوباره، دریافت و ماندهٔ قفسه را بررسی کنید.</p>
+  </div>;
+}
+
 export function SupplyExplanation({plan,title=false}:{plan:LinePlan;title?:boolean}) {
+  const review=plan.rows.filter(item=>item.legacy_review);
+  if(review.length)return <section dir="rtl">
+    {title&&<strong>{plan.name}</strong>}
+    {review.map((item,i)=><LegacyReview key={item.task_id||i} item={item}/>)}
+    {plan.rows.length>1&&<p>جمع درخواست این ماده برای همهٔ خطوط پس از بررسی حواله مشخص می‌شود.</p>}
+  </section>;
   const stock=plan.rows[0]?.stock;
   if(!stock||plan.incomplete)return <div className="supply-explanation" dir="rtl">
     {title&&<strong>{plan.name}</strong>} برای محاسبهٔ نیاز از انبار، کالا، مسیر، مرحله و قفسهٔ همهٔ خطوط را بررسی کنید.
@@ -119,14 +151,15 @@ export function SupplyExplanation({plan,title=false}:{plan:LinePlan;title?:boole
 // Both the receipt and the worker use the same projection. The older gateway
 // may only provide the existing supply numbers when stock access is restricted.
 export function ItemSupplyExplanation({item}:{item:ReceiptSupplyItem|SupplyItem}) {
+  if(item.legacy_review)return <LegacyReview item={item}/>;
   if(!item.stock||item.required==null||item.shortage==null)return null;
   const plan=lineSupplyPlans([item as SupplyItem]).get(item.product_id);
   return plan?<SupplyExplanation plan={plan}/>:null;
 }
 type SupplyItem=SupplyOverview['items'][number];
 
-export function OrderSupplyPanel({orderIds}:{orderIds:string[]}) {
-  const report=useOrderSupply(orderIds,true);
+export function OrderSupplyPanel({orderIds,orders}:{orderIds:string[];orders?:VisibleSupplyOrder[]}) {
+  const report=useOrderSupply(orderIds,true,orders);
   const plans=useMemo(()=>Array.from(report.data?.plans.values()||[]),[report.data]);
   if(!report.enabled)return null;
   return <section className="supply-overview" dir="rtl">
@@ -145,10 +178,10 @@ export function OrderSupplyPanel({orderIds}:{orderIds:string[]}) {
 }
 
 // Keep a closed order detail lightweight and refresh its figures on every open.
-export function OrderSupplyDetails({orderId}:{orderId:string}) {
+export function OrderSupplyDetails({orderId,order}:{orderId:string;order?:VisibleSupplyOrder}) {
   const [expanded,setExpanded]=useState(false);
   return <details className="supply-material" dir="rtl" onToggle={e=>setExpanded(e.currentTarget.open)}>
     <summary>موجودی خط و نیاز این سفارش از انبار</summary>
-    {expanded&&<OrderSupplyPanel orderIds={[orderId]}/>}
+    {expanded&&<OrderSupplyPanel orderIds={[orderId]} orders={order?[order]:[]}/>}
   </details>;
 }

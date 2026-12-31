@@ -8,6 +8,7 @@ export type StageSupplyItem={
   in_transit:number;drafted:number;shortage:number;can_allocate:number;
   stock?:LineStock;stage?:string;shelf_id?:string|null;task_id?:string;
   order_id?:string;order_name?:string;order_code?:string|null;
+  legacy_review?:boolean;legacy_quantity?:number|null;
 };
 export type AllocationCommand={task_id:string;product_id:string;quantity:number;request_key:string};
 export type ReceiptSupplyItem = Partial<StageSupplyItem> & {

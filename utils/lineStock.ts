@@ -65,7 +65,7 @@ export async function loadProductLineStock(productId:string): Promise<LineStock>
 
 export type SupplyOverview = {
   items: StageSupplyItem[];
-  missing: Array<{order_id:string; order_name:string; order_code:string|null; product_id:string|null; name:string|null}>;
+  missing: Array<{order_id:string; order_name:string; order_code:string|null; product_id:string|null; name:string|null; selected_hidden?:boolean}>;
 };
 type Scope = {order_keys:string[]} | {task_key:string} | {receipt_key:string};
 

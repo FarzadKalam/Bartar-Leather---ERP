@@ -10,6 +10,7 @@ import { HARD_CODED_UNIT_OPTIONS } from '../../utils/unitConversions';
 import { CREATE_NEW_BUNDLE_VALUE, USE_SOURCE_BUNDLE_VALUE } from '../../utils/productionBundles';
 import DeliveryProgressBar from './DeliveryProgressBar';
 import {SupplyHeader,SupplyExplanation,useOrderSupply} from './LineSupplyPlan';
+import type {VisibleSupplyOrder} from '../../utils/legacyOrderSupply';
 import {
   type DeliveryType,
   calculatePieceQuantity,
@@ -98,6 +99,7 @@ export type StartMaterialGroup = {
 
 interface StartProductionModalProps {
   supplyOrderIds?:string[];
+  supplyOrders?:VisibleSupplyOrder[];
   open: boolean;
   loading: boolean;
   materials: StartMaterialGroup[];
@@ -221,6 +223,7 @@ const getUnitSummaryLabel = (units: Array<string | null | undefined>) => {
 
 const StartProductionModal: React.FC<StartProductionModalProps> = ({
   supplyOrderIds=[],
+  supplyOrders,
   open,
   loading,
   materials,
@@ -246,7 +249,7 @@ const StartProductionModal: React.FC<StartProductionModalProps> = ({
   onProductionStageChange,
   onConfirmGroup,
 }) => {
-  const report=useOrderSupply(supplyOrderIds,open);
+  const report=useOrderSupply(supplyOrderIds,open,supplyOrders);
   const [selectedRowKeysByGroup, setSelectedRowKeysByGroup] = useState<Record<string, string[]>>({});
   const [transferDialog, setTransferDialog] = useState<{
     sourceGroupIndex: number;

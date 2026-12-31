@@ -1,0 +1,204 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+fail() {
+  printf 'RELEASE_ERROR=%s\n' "$*" >&2
+  exit 1
+}
+
+stage_status() {
+  printf 'RELEASE_STAGE=%s\n' "$1"
+}
+
+[[ $# == 3 && ( "$3" == backup || "$3" == activate ) ]] || fail 'Expected stage path and phase'
+stage=$(realpath -e -- "$1")
+deploy_root=$(realpath -e -- "$2")
+phase=$3
+current="$deploy_root/current"
+database='supabase-db'
+[[ "$stage" =~ ^/tmp/erp-release-2261\.[a-zA-Z0-9]{8}$ && -O "$stage" && -d "$stage" && "$deploy_root" != / &&
+   -d "$deploy_root/releases" && -L "$current" ]] || fail 'Invalid ERP release directories'
+
+stage_status 'lock and check deployment'
+exec 9>"$deploy_root/.release.lock"
+flock -w 15 9 || fail 'Another release is holding the deployment lock'
+previous=$(readlink -f -- "$current")
+[[ "$previous" == "$deploy_root/releases/"* && -d "$previous" ]] ||
+  fail 'The active release is outside the expected releases directory'
+
+[[ "$previous" == "$deploy_root/releases/20261231074600-2260-z8t3PP" ]] ||
+  fail 'The expected ERP 2.26.0 release is no longer active'
+
+if [[ "$phase" == backup ]]; then
+  stage_status 'check companion schema'
+  timeout 90s docker exec -i -e 'PGOPTIONS=-c default_transaction_read_only=on -c lock_timeout=5000 -c statement_timeout=30000' \
+    "$database" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -f - <<'SQL' || fail 'Worker home schema check failed'
+BEGIN READ ONLY;
+DO $verify$
+DECLARE signature text;
+BEGIN
+  FOREACH signature IN ARRAY ARRAY[
+    'public.mobile_operations_permissions()', 'public.mobile_commerce_permissions()',
+    'public.my_worker_portal(integer)', 'public.my_worker_task(uuid)'
+  ] LOOP
+    IF to_regprocedure(signature) IS NULL OR
+       NOT has_function_privilege('authenticated', signature, 'execute') OR
+       has_function_privilege('anon', signature, 'execute') OR
+       (SELECT prorettype FROM pg_proc WHERE oid=to_regprocedure(signature)) <> 'jsonb'::regtype THEN
+      RAISE EXCEPTION 'Companion function or privilege mismatch';
+    END IF;
+  END LOOP;
+  IF to_regprocedure('public.can_place_production_order()') IS NULL THEN
+    RAISE EXCEPTION 'Missing production permission function';
+  END IF;
+END $verify$;
+SET LOCAL ROLE authenticated;
+SELECT p.id,p.role,p.role_id,r.title FROM public.profiles p LEFT JOIN public.org_roles r ON r.id=p.role_id LIMIT 0;
+SELECT id,name,system_code,status,quantity,production_on_hold,created_at,image_url,bom_id FROM public.production_orders
+  WHERE status IN ('pending','in_progress','in_production','on_hold') LIMIT 0;
+SELECT id,image_url FROM public.production_boms LIMIT 0;
+SELECT id,name,status,due_date,related_production_order,sort_order FROM public.tasks
+  WHERE status IS NULL OR status NOT IN ('canceled','cancelled') LIMIT 0;
+ROLLBACK;
+SQL
+  stage_status 'companion schema verified read-only'
+  stage_status 'check line stock schema'
+  timeout 60s docker exec -i -e 'PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=30000' \
+    "$database" psql -X -q -U postgres -d postgres -v ON_ERROR_STOP=1 -f - <<'SQL' || fail 'Report prerequisites failed'
+BEGIN READ ONLY;
+DO $prereq$
+DECLARE sig text;
+BEGIN
+  FOREACH sig IN ARRAY ARRAY['stage_supply_lots(uuid,uuid)','stage_supply_origin(uuid,uuid)',
+    'stage_material_remaining(uuid,uuid)','stage_supply_plan(uuid,uuid)','stage_receipt_supply(uuid)',
+    'my_stage_supply(uuid)','stage_material_requirement(uuid,uuid)'] LOOP
+    IF to_regprocedure('public.'||sig) IS NULL THEN RAISE EXCEPTION 'Missing stage supply prerequisite'; END IF;
+  END LOOP;
+  IF (SELECT count(*) FROM information_schema.columns WHERE table_schema='public'
+    AND table_name IN ('profiles','production_orders','products') AND column_name='org_id' AND udt_name='uuid')<>3
+    THEN RAISE EXCEPTION 'Unexpected organization columns'; END IF;
+END $prereq$;
+SELECT p.id,p.org_id,p.archived_at,p.is_active,r.permissions FROM profiles p LEFT JOIN org_roles r ON p.role_id=r.id LIMIT 0;
+SELECT id,category,main_unit,sub_unit,accessory_width,lining_width,leather_width,production_wip_order_id FROM products LIMIT 0;
+SELECT product_id,bundle_id,shelf_id,warehouse_id,stock FROM product_inventory LIMIT 0;
+SELECT id,production_shelf_id,related_production_order FROM tasks LIMIT 0;
+SELECT shelf_id FROM production_transit_location LIMIT 0;
+SELECT product_id,bundle_id,status FROM worker_material_cases LIMIT 0;
+SELECT production_moves,production_stages_draft FROM production_orders LIMIT 0;
+SELECT product_id,target_bundle_id,to_shelf_id,receipt_line_id,delivered_qty,production_order_id,transfer_type FROM stock_transfers LIMIT 0;
+SELECT 'public.line_supply_overview(uuid[],uuid,uuid)'::regprocedure;
+ROLLBACK;
+SQL
+  stage_status 'line stock schema verified read-only'
+  stage_status 'backup and validate'
+  backup_dir=$(
+    umask 077
+    mkdir -p -- "$HOME/backups"
+    mktemp -d "$HOME/backups/pre-2261-XXXXXX"
+  )
+  (
+    umask 077
+    timeout 150s docker exec "$database" pg_dump -U postgres -d postgres -Fc > "$backup_dir/database.dump"
+    test -s "$backup_dir/database.dump"
+    timeout 90s docker exec -i "$database" pg_restore --list < "$backup_dir/database.dump" > "$backup_dir/database.contents"
+    test -s "$backup_dir/database.contents"
+    timeout 90s docker exec -i "$database" pg_restore --file=/dev/null < "$backup_dir/database.dump"
+    printf '%s\n' "$previous" > "$backup_dir/previous-release.txt"
+    tar -C "$previous" -czf "$backup_dir/frontend.tar.gz" .
+    tar -tzf "$backup_dir/frontend.tar.gz" >/dev/null
+    (
+      cd -- "$backup_dir"
+      sha256sum database.dump frontend.tar.gz > backup.sha256
+    )
+  )
+  printf '%s\n' "$backup_dir" > "$stage/backup.path"
+  stage_status 'database and frontend backups verified'
+  exit 0
+fi
+
+# Verify the same backup and active release again after the upload.
+backup_dir=$(cat "$stage/backup.path")
+[[ "$backup_dir" == "$HOME/backups/pre-2261-"* && -d "$backup_dir" &&
+   "$(cat "$backup_dir/previous-release.txt")" == "$previous" ]] || fail 'Backup for the current frontend was not confirmed'
+(cd "$backup_dir" && sha256sum --strict --check backup.sha256) || fail 'Backup checksums changed'
+stage_status 'backup checksums reverified'
+stage_status 'validate package'
+dist="$stage/dist"
+manifest="$stage/dist.sha256"
+for file in "$manifest" "$stage/preflight-installed.sql" "$stage/report-apply.sql" "$stage/report-installed.sql"; do
+  [[ -f "$file" && ! -L "$file" && -s "$file" ]] || fail 'The release bundle is missing a required artifact'
+done
+[[ -d "$dist" && ! -L "$dist" && -z "$(find "$dist" ! -type d ! -type f -print -quit)" ]] ||
+  fail 'The release files must not contain links or special files'
+
+verify_files() {
+  (
+    cd -- "$1"
+    find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | cmp -s -- - "$manifest"
+  )
+}
+
+verify_files "$dist" || fail 'Staged files differ from the approved CI manifest'
+
+shopt -s nullglob
+login=("$dist"/assets/Login-*.js)
+[[ ${#login[@]} == 1 ]] && grep -Fq '"2.26.1"' "${login[0]}" || fail 'Expected the ERP 2.26.1 frontend version marker'
+stage_status 'verified ERP 2.26.1 frontend marker'
+
+stage_status 'verify inactive copy'
+release_dir=$(mktemp -d "$deploy_root/releases/$(date -u +%Y%m%d%H%M%S)-2261-XXXXXX")
+cp -R -- "$dist/." "$release_dir"
+chmod -R u=rwX,go=rX "$release_dir"
+verify_files "$release_dir" || fail 'The inactive release differs from the approved CI manifest'
+
+stage_status 'verify installed ERP 2.23.1 production diagnostics'
+preflight="$stage/preflight-installed.sql"
+[[ "$(head -n 1 "$preflight")" == 'BEGIN READ ONLY;' && "$(tail -n 1 "$preflight")" == 'ROLLBACK;' ]] &&
+  grep -Fq 'ERP 2.23.1 production diagnostics' "$preflight" || fail 'Expected the installed diagnostics check'
+timeout 150s docker exec -i -e 'PGOPTIONS=-c default_transaction_read_only=on -c lock_timeout=5000 -c statement_timeout=60000' \
+  "$database" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < "$preflight" ||
+  fail 'Installed production diagnostics validation failed'
+stage_status 'installed production diagnostics verified in read-only transaction'
+
+stage_status 'check supply report revision'
+installed=$(timeout 45s docker exec "$database" psql -X -Atq -U postgres -d postgres -v ON_ERROR_STOP=1 \
+  -c "SELECT CASE WHEN obj_description('public.line_supply_overview(uuid[],uuid,uuid)'::regprocedure,'pg_proc')='ERP 2.26.1 legacy supply review' THEN 'installed' ELSE 'check_baseline' END") || fail 'Report state unavailable'
+case "$installed" in
+  check_baseline)
+    stage_status 'verify prior definitions and install legacy supply review in one transaction'
+    timeout 120s docker exec -i "$database" psql -X -q -U postgres -d postgres -v ON_ERROR_STOP=1 -f - \
+      < "$stage/report-apply.sql" || fail 'Legacy review transaction failed. Verify definitions and legacy posting'
+    stage_status 'legacy review committed and tested' ;;
+  installed) stage_status 'legacy review already installed. Verify exact definitions without installing again' ;;
+  *) fail 'Unexpected report installation' ;;
+esac
+
+verify_report() {
+  timeout 120s docker exec -i -e 'PGOPTIONS=-c default_transaction_read_only=on' "$database" \
+    psql -X -q -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < "$stage/report-installed.sql"
+}
+verify_report || fail 'Installed report verification failed'
+stage_status 'read-only stock and order calculation checks passed'
+
+stage_status 'activate and verify release'
+[[ "$(readlink -f -- "$current")" == "$previous" ]] || fail 'Another process changed the active release'
+link_stage=$(mktemp -d "$deploy_root/.activate-XXXXXX")
+cleanup_link() {
+  rm -f -- "$link_stage/current"
+  rmdir -- "$link_stage"
+}
+trap cleanup_link EXIT
+
+ln -s -- "$release_dir" "$link_stage/current"
+mv -Tf -- "$link_stage/current" "$current"
+if [[ "$(readlink -f -- "$current")" != "$release_dir" ]] || ! verify_files "$current" || ! verify_report; then
+  if [[ "$(readlink -f -- "$current")" == "$release_dir" ]]; then
+    ln -s -- "$previous" "$link_stage/current"
+    mv -Tf -- "$link_stage/current" "$current"
+  fi
+  fail 'Active release or postactivation reporting check failed'
+fi
+
+stage_status 'postactivation read-only report checks passed'
+stage_status 'all active files match approved manifest'
+printf 'RELEASE_PATH=%s\n' "$release_dir"

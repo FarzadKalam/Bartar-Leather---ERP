@@ -21,6 +21,7 @@ import TablesSection from '../components/moduleShow/TablesSection';
 import PrintSection from '../components/moduleShow/PrintSection';
 import StartProductionModal, { type StartMaterialGroup, type StartMaterialPiece, type StartMaterialDeliveryRow } from '../components/production/StartProductionModal';
 import {OrderSupplyDetails} from '../components/production/LineSupplyPlan';
+import {canReadOrderMoves} from '../utils/legacyOrderSupply';
 import {
   type DeliveryType,
   adaptDeliveryRowForTargetGroup,
@@ -109,6 +110,7 @@ const ModuleShow: React.FC = () => {
   const [dynamicOptions, setDynamicOptions] = useState<Record<string, any[]>>({});
   const [relationOptions, setRelationOptions] = useState<Record<string, any[]>>({});
   const [fieldPermissions, setFieldPermissions] = useState<Record<string, boolean>>({});
+  const [movesReadable,setMovesReadable]=useState(false);
   const [modulePermissions, setModulePermissions] = useState<{ view?: boolean; edit?: boolean; delete?: boolean }>({});
   const [filesAccessPermissions, setFilesAccessPermissions] = useState({
     canViewGallery: true,
@@ -1227,6 +1229,7 @@ const ModuleShow: React.FC = () => {
   };
 
   const fetchFieldPermissions = useCallback(async () => {
+    setMovesReadable(false);
     try {
       const { data: authData } = await supabase.auth.getUser();
       const user = authData?.user;
@@ -1238,7 +1241,10 @@ const ModuleShow: React.FC = () => {
         .eq('id', user.id)
         .single();
 
-      if (!profile?.role_id) return;
+      if (!profile?.role_id) {
+        if(profile&&moduleId==='production_orders')setMovesReadable(true);
+        return;
+      }
 
       const { data: role } = await supabase
         .from('org_roles')
@@ -1248,6 +1254,7 @@ const ModuleShow: React.FC = () => {
 
       const rolePermissions = (role?.permissions || {}) as Record<string, any>;
       const modulePerms = role?.permissions?.[moduleId] || {};
+      setMovesReadable(moduleId==='production_orders'&&!!role&&canReadOrderMoves(modulePerms));
       const perms = modulePerms.fields || {};
       setFieldPermissions(perms);
       setFilesAccessPermissions(resolveFilesAccessPermissions(rolePermissions as any));
@@ -2858,6 +2865,7 @@ const ModuleShow: React.FC = () => {
       }
   }
   const resolvedRecordTitle = getRecordTitle(data, moduleConfig, { fallback: '' });
+  const supplyOrder=movesReadable&&moduleId==='production_orders'&&data?.id===id?data:undefined;
   const handleHeaderRefresh = async () => {
     await fetchRecord();
   };
@@ -2865,7 +2873,7 @@ const ModuleShow: React.FC = () => {
   return (
     <div className="p-4 pt-1 md:p-6 md:pt-1 max-w-[1600px] mx-auto pb-20 transition-all overflow-hidden pl-0 md:pl-16 scrollbar-wide">
       {moduleId==='production_orders'&&id&&data&&!['completed','cancelled','canceled'].includes(data.status)&&
-        <OrderSupplyDetails key={id} orderId={id}/>}
+        <OrderSupplyDetails key={id} orderId={id} order={supplyOrder}/>}
       {(moduleId === 'production_orders' || moduleId === 'tasks') && (moduleId === 'production_orders' ? id : data?.related_production_order) && <ProductionReceiptBoard orderIds={[moduleId === 'production_orders' ? id! : data.related_production_order]} onChanged={() => { void fetchRecord(); }} />}
       <div className="mb-4 md:mb-0">
         <RelatedSidebar
@@ -3028,6 +3036,7 @@ const ModuleShow: React.FC = () => {
           <StartProductionModal
             open={productionModal === 'start'}
             supplyOrderIds={id?[String(id)]:[]}
+            supplyOrders={supplyOrder?[supplyOrder]:[]}
             loading={statusLoading}
             materials={startMaterials}
             orderName={String(data?.name || '')}

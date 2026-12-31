@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {lineSupplyPlans} from '../utils/lineSupplyPlan';
+import {legacyOrdersWithoutRoutes,canReadOrderMoves} from '../utils/legacyOrderSupply';
 import type {StageSupplyItem} from '../utils/stageSupply';
 
 function item(task:string, changes:Partial<StageSupplyItem>={}):StageSupplyItem {
@@ -34,6 +35,19 @@ check([a,item('b',{product_id:'different-sku'})],[20,0,0,0,18,2]);
 check([item('b',{required:30,remaining:30,reusable_stock:12,can_allocate:12,shortage:18})],[30,0,0,0,12,18]);
 assert.equal(plan(a,item('c',{shelf_id:null})).incomplete,true);
 assert.equal(plan(item('c',{stock:undefined})).incomplete,true);
+assert.equal(plan(a,item('b',{legacy_review:true})).incomplete,true);
+const move={product_id:'sku',quantity:1340000,unit:'میلیمتر مربع',to_shelf_id:'s',client_key:'once',target_bundle_id:'b'};
+const oldOrder={id:'visible',production_stages_draft:[{name:'برش لیزر'}],
+  production_moves:[move,{...move},{...move,client_key:undefined}],
+  grid_materials:[{header:{selected_product_id:'sku',selected_product_name:'قدک'}}]};
+const legacy=legacyOrdersWithoutRoutes(['visible'],[oldOrder]);
+assert.deepEqual(legacy[0].materials,[{productId:'sku',name:'قدک',quantity:1340000,unit:'میلیمتر مربع'}]);
+assert.equal(legacyOrdersWithoutRoutes(['different'],[oldOrder]).length,0);
+assert.equal(legacyOrdersWithoutRoutes(['visible'],[{...oldOrder,status:'completed'}]).length,0);
+assert.equal(legacyOrdersWithoutRoutes(['visible'],[{...oldOrder,production_stages_draft:[{materialRoutes:[{}]}]}]).length,0);
+assert.equal(canReadOrderMoves({view:false}),false);
+assert.equal(canReadOrderMoves({fields:{production_moves:false}}),false);
+assert.equal(canReadOrderMoves({fields:{grid_materials:false}}),false);
 assert.equal(plan(item('a',{reusable_stock:0.3,can_allocate:0.1,shortage:0}),
   item('b',{reusable_stock:0.3,can_allocate:0.2,shortage:0})).shortage,0);
 console.log('line supply totals, common pools, coverage and incomplete plans passed');

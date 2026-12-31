@@ -51,7 +51,7 @@ export function OutputWarnings({ pending }: { pending: WorkerOutputRow[] }) {
 // Supply is calculated for the entire remaining order. A shortage does not
 // rule out a smaller delivery. Only the receipt engine validates that amount.
 export function SupplyWarnings({ rows, items }: { rows: WorkerOutputRow[]; items: StageSupplyItem[] }) {
-  const missing = items.filter(item => item.shortage > 0 && rows.some(row => row.productId === item.product_id && row.remaining > 0));
+  const missing = items.filter(item => !item.legacy_review && item.shortage > 0 && rows.some(row => row.productId === item.product_id && row.remaining > 0));
   if (!missing.length) return null;
   return <Alert className="worker-supply-warning" type="warning" showIcon message="کسری برای تکمیل ماندهٔ سفارش"
     description={<>

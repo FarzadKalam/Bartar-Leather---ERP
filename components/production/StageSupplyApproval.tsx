@@ -16,7 +16,7 @@ type Props = {
 // A zero shortage is a known route. Only a missing requirement still needs a manager.
 const needsApproval = (item:ReceiptSupplyItem) => item.shortage==null;
 const aboveShortage = (item:ReceiptSupplyItem) =>
-  item.shortage!=null && item.requested>item.shortage+1e-9;
+  !item.legacy_review && item.shortage!=null && item.requested>item.shortage+1e-9;
 const pending = (item:ReceiptSupplyItem) => needsApproval(item) && !(item.approved>=item.requested);
 
 export default function StageSupplyApproval({
@@ -70,20 +70,20 @@ export default function StageSupplyApproval({
   }
 
   const compact=!!onReady;
-  const visible=compact?items.filter(item=>item.stock||needsApproval(item)||aboveShortage(item)):items;
+  const visible=compact?items.filter(item=>item.legacy_review||item.stock||needsApproval(item)||aboveShortage(item)):items;
   return <div className="space-y-2" aria-live="polite">
     {busy&&<p>در حال بررسی نیاز مرحله…</p>}
     {error&&<Alert type="error" message={error}/>}
-    {items.some(aboveShortage)&&<Alert type="info" message="تحویل بیش از کسری مجاز است."
+    {!items.some(item=>item.legacy_review)&&items.some(aboveShortage)&&<Alert type="info" message="تحویل بیش از کسری مجاز است."
       description="پس از تأیید دریافت، مقدار تحویلی به موجودی مرحله اضافه می‌شود. مصرف جداگانه ثبت می‌شود و ماندهٔ آزاد را می‌توانید به سفارش بعدی اختصاص دهید."/>}
     {visible.map(item=><div className="rounded border p-3" key={item.product_id}>
       <strong>{item.name}</strong>
       <ItemSupplyExplanation item={item}/>
       <p>مقدار رسید {workerNumber(item.requested)} {item.unit}</p>
-      {item.shortage!=null?(!item.stock&&<p>کسری فعلی مرحله {workerNumber(item.shortage)} {item.unit}</p>)
-        :<p>نیاز این ماده از مسیر سفارش قابل محاسبه نیست. شناسنامه را بررسی کنید.</p>}
+      {!item.legacy_review&&(item.shortage!=null?(!item.stock&&<p>کسری فعلی مرحله {workerNumber(item.shortage)} {item.unit}</p>)
+        :<p>نیاز این ماده از مسیر سفارش قابل محاسبه نیست. شناسنامه را بررسی کنید.</p>)}
       {item.shortage!=null&&aboveShortage(item)&&<p>بیش از کسری {workerNumber(item.requested-item.shortage)} {item.unit}</p>}
-      {item.required!=null&&!item.stock&&<details>
+      {!item.legacy_review&&item.required!=null&&!item.stock&&<details>
         <summary>جزئیات محاسبهٔ کسری</summary>
         <p>نیاز کل {workerNumber(item.required)} · نیاز باقی‌مانده {workerNumber(item.remaining??0)}</p>
         {item.consumed!=null&&<p>مصرف ثبت‌شده {workerNumber(item.consumed)} {item.unit}</p>}
