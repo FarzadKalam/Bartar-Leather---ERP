@@ -1,13 +1,13 @@
 {
     "name": "copy-of-bartar-leather-erp",
     "private": true,
-    "version": "2.25.0",
+    "version": "2.26.0",
     "type": "module",
     "scripts": {
         "dev": "vite",
         "check:encoding": "node scripts/check-encoding.mjs",
         "typecheck": "node ./node_modules/typescript/bin/tsc --noEmit",
-        "test:product-catalog": "node -e \"require('fs').mkdirSync('.tmp-tests', { recursive: true }); require('fs').writeFileSync('.tmp-tests/package.json', '{\\\"type\\\":\\\"commonjs\\\"}');\" && node ./node_modules/typescript/bin/tsc -p tsconfig.product-catalog-tests.json && node .tmp-tests/tests/productCatalog.test.js && node .tmp-tests/tests/manualStockMovements.test.js && node .tmp-tests/tests/inventoryWorkflow.test.js && node .tmp-tests/tests/productionDelivery.test.js && node .tmp-tests/tests/productionUnitFactors.test.js",
+        "test:product-catalog": "node -e \"require('fs').mkdirSync('.tmp-tests', { recursive: true }); require('fs').writeFileSync('.tmp-tests/package.json', '{\\\"type\\\":\\\"commonjs\\\"}');\" && node ./node_modules/typescript/bin/tsc -p tsconfig.product-catalog-tests.json && node .tmp-tests/tests/productCatalog.test.js && node .tmp-tests/tests/manualStockMovements.test.js && node .tmp-tests/tests/inventoryWorkflow.test.js && node .tmp-tests/tests/productionDelivery.test.js && node .tmp-tests/tests/productionUnitFactors.test.js && node .tmp-tests/tests/lineSupplyPlan.test.js",
         "build": "npm run check:encoding && node scripts/validate-supabase-url.mjs && vite build",
         "preview": "vite preview",
         "deploy:server": "powershell -ExecutionPolicy Bypass -File .\\scripts\\deploy.ps1",

@@ -1,10 +1,13 @@
 import {supabase} from '../supabaseClient';
 import {receiptChangedEvent,receiptError} from './productionReceipts';
+import {loadSupplyOverview,type LineStock} from './lineStock';
 
 export type StageSupplyItem={
   product_id:string;name:string;unit:string;required:number;remaining:number;
   consumed:number;own_stock:number;own_free:number;reusable_stock:number;
   in_transit:number;drafted:number;shortage:number;can_allocate:number;
+  stock?:LineStock;stage?:string;shelf_id?:string|null;task_id?:string;
+  order_id?:string;order_name?:string;order_code?:string|null;
 };
 export type AllocationCommand={task_id:string;product_id:string;quantity:number;request_key:string};
 export type ReceiptSupplyItem = Partial<StageSupplyItem> & {
@@ -14,11 +17,20 @@ export interface ReceiptSupplyGateway {
   load(receiptId:string):Promise<ReceiptSupplyItem[]>;
   approve(receiptId:string,productId:string,reason:string):Promise<void>;
 }
-export const receiptSupplyGateway:ReceiptSupplyGateway = {
-  async load(receiptId) {
-    const {data,error}=await supabase.rpc('stage_receipt_supply',{receipt_key:receiptId});
+// A read-only report must never prevent a worker from using the original
+// permission-checked receipt/task endpoint during a rolling upgrade.
+async function supplyRows(scope:{receipt_key:string}|{task_key:string}) {
+  try { return (await loadSupplyOverview(scope)).items; }
+  catch (cause) {
+    if ((cause as {code?:string}).code!=='PGRST202') throw cause;
+    const {data,error}=await supabase.rpc('receipt_key' in scope?'stage_receipt_supply':'my_stage_supply',scope);
     if(error)throw receiptError(error);
     return data||[];
+  }
+}
+export const receiptSupplyGateway:ReceiptSupplyGateway = {
+  async load(receiptId) {
+    return supplyRows({receipt_key:receiptId});
   },
   async approve(receiptId,productId,reason) {
     const {error}=await supabase.rpc('approve_stage_supply_extra',{
@@ -28,7 +40,7 @@ export const receiptSupplyGateway:ReceiptSupplyGateway = {
   }
 };
 export async function loadStageSupply(taskId:string):Promise<StageSupplyItem[]> {
- const {data,error}=await supabase.rpc('my_stage_supply',{task_key:taskId});if(error)throw receiptError(error);return data||[];
+ return supplyRows({task_key:taskId});
 }
 export async function allocateStageSupply(command:AllocationCommand):Promise<void> {
  const {error}=await supabase.rpc('allocate_stage_surplus',{command});if(error)throw receiptError(error);

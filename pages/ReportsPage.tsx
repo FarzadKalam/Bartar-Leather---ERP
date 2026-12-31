@@ -1,5 +1,5 @@
 import ResizableTable from '../components/ResizableTable';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App, Button, Card, Empty, Input, InputNumber, Select, Spin, Statistic, Tag } from 'antd';
 import type { ColumnType, ColumnsType } from 'antd/es/table';
 import { FilterOutlined, PrinterOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -7,6 +7,8 @@ import { useParams } from 'react-router-dom';
 import PersianDatePicker from '../components/PersianDatePicker';
 import { supabase } from '../supabaseClient';
 import { formatPersianPrice, safeJalaliFormat, toPersianNumber } from '../utils/persianNumberFormatter';
+import ProductStockBreakdown from '../components/products/ProductStockBreakdown';
+import { getUnitConversionFactor } from '../utils/unitConversions';
 
 type ReportId = 'inventory' | 'movements' | 'trade' | 'production_flow' | 'performance';
 type ReportColumn = { key: string; title: string; kind?: 'number' | 'price' | 'date' | 'status' };
@@ -14,7 +16,7 @@ type ReportDefinition = { id: ReportId; title: string; description: string; date
 
 const REPORTS: ReportDefinition[] = [
   {
-    id: 'inventory', title: 'موجودی لحظه‌ای', description: 'موجودی به تفکیک کالا، بسته، انبار و قفسه',
+    id: 'inventory', title: 'موجودی لحظه‌ای', description: 'محصول را انتخاب کنید تا موجودی انبار، خط تولید و رزرو سفارش‌ها را ببینید.',
     columns: [
       { key: 'product', title: 'محصول' }, { key: 'bundle', title: 'بسته محصول' }, { key: 'warehouse', title: 'انبار' }, { key: 'shelf', title: 'قفسه' },
       { key: 'stock', title: 'مقدار اصلی', kind: 'number' }, { key: 'main_unit', title: 'واحد اصلی' }, { key: 'sub_stock', title: 'مقدار فرعی', kind: 'number' }, { key: 'sub_unit', title: 'واحد فرعی' },
@@ -74,11 +76,68 @@ const summarizeInvoiceItems = (row: any) => {
   return { main_quantity: items.reduce((sum: number, item: any) => sum + numeric(item?.quantity), 0), sub_quantity: items.reduce((sum: number, item: any) => sum + numeric(item?.sub_quantity), 0), main_unit: mainUnits.length === 1 ? mainUnits[0] : (mainUnits.length > 1 ? 'واحدهای مختلف' : '-'), sub_unit: subUnits.length === 1 ? subUnits[0] : (subUnits.length > 1 ? 'واحدهای مختلف' : '-') };
 };
 
+// Keep the picker independent of the inventory ledger. A new SKU may have no
+// shelf yet. Request only the fields used by this report and its conversions.
+async function loadInventoryReport(isCurrent: () => boolean) {
+  const read = async (table: string, columns: string) => {
+    const rows: Record<string, any>[] = [];
+    const pageSize = 500;
+    let total: number | null = null;
+    while (isCurrent()) {
+      const { data, error, count } = await supabase.from(table)
+        .select(columns, rows.length ? {} : { count: 'exact' })
+        .order('id').range(rows.length, rows.length + pageSize - 1);
+      if (error) throw error;
+      if (!data?.length) break;
+      if (count != null) total = count;
+      rows.push(...data);
+      if (total !== null ? rows.length >= total : data.length < pageSize) break;
+    }
+    return rows;
+  };
+  const [products, inventory, bundles, shelves, warehouses] = await Promise.all([
+    read('products', 'id,name,system_code,main_unit,sub_unit,product_type,category,leather_width,lining_width,accessory_width,model_name,catalog_role,product_category,brand_name,status,buy_price,sell_price,waste_rate'),
+    read('product_inventory', 'id,product_id,bundle_id,shelf_id,warehouse_id,stock,sub_stock'),
+    read('product_bundles', 'id,bundle_number,system_code'),
+    read('shelves', 'id,name,system_code,warehouse_id'),
+    read('warehouses', 'id,name,system_code'),
+  ]);
+  const productMap = new Map(products.map(p => [p.id, p]));
+  const bundleMap = new Map(bundles.map(b => [b.id, b.bundle_number || b.system_code]));
+  const shelfMap = new Map(shelves.map(s => [s.id, s]));
+  const warehouseMap = new Map(warehouses.map(w => [w.id, w.name || w.system_code]));
+  const label = (p: Record<string, any>) => [p.system_code, p.name].filter(Boolean).join(' - ') || '-';
+  const options = products.filter(p => p.catalog_role !== 'parent').map(p => ({
+    value: String(p.id), label: label(p),
+  })).sort((a, b) => a.label.localeCompare(b.label, 'fa'));
+  const rows = inventory.map(row => {
+    const p = productMap.get(row.product_id) || {};
+    const shelf = shelfMap.get(row.shelf_id);
+    const factor = getUnitConversionFactor(p.main_unit, p.sub_unit, { record: p });
+    return {
+      ...row, key: row.id, product: label(p), bundle: bundleMap.get(row.bundle_id) || '-',
+      shelf: shelf?.name || shelf?.system_code || '-',
+      warehouse: warehouseMap.get(row.warehouse_id || shelf?.warehouse_id) || '-',
+      main_unit: p.main_unit || '-', sub_unit: p.sub_unit || '-',
+      sub_stock: Number.isFinite(factor) && factor > 0 ? numeric(row.stock) * factor : row.sub_stock,
+      product_type: PRODUCT_TYPE_LABELS[p.product_type] || p.product_type || '-',
+      material_category: MATERIAL_CATEGORY_LABELS[p.category] || p.category || '-',
+      model_name: p.model_name || '-', catalog_role: p.catalog_role || '-',
+      product_category: p.product_category || '-', brand_name: p.brand_name || '-',
+      product_status: p.status || '-', buy_price: p.buy_price, sell_price: p.sell_price, waste_rate: p.waste_rate,
+    };
+  });
+  return { options, rows };
+}
+
 const ReportsPage: React.FC = () => {
   const { message } = App.useApp();
   const { reportId: routeReportId } = useParams();
   const [reportId, setReportId] = useState<ReportId>('inventory');
   const [loading, setLoading] = useState(false);
+  const reportGeneration = useRef(0);
+  const stockSummary = useRef<HTMLDivElement>(null);
+  const [inventoryProducts, setInventoryProducts] = useState<{ value: string; label: string }[]>([]);
   const [rows, setRows] = useState<any[]>([]);
   const [fromDate, setFromDate] = useState<string | null>(null);
   const [toDate, setToDate] = useState<string | null>(null);
@@ -121,20 +180,21 @@ const ReportsPage: React.FC = () => {
   }, []);
 
   const loadReport = useCallback(async () => {
+    const generation = ++reportGeneration.current;
     setLoading(true);
     try {
-      const lookups = await loadLookups();
       if (reportId === 'inventory') {
-        const { data, error } = await supabase.from('product_inventory').select('*').limit(5000);
-        if (error) throw error;
-        setRows((data || []).map((row: any) => {
-          const shelfId = String(row.shelf_id || '');
-          const warehouseId = String(row.warehouse_id || lookups.shelfWarehouseIds.get(shelfId) || '');
-          const productMeta = lookups.productDetails.get(String(row.product_id)) || {};
-          return { ...row, key: row.id || `${row.product_id}-${row.bundle_id}-${row.shelf_id}`, product: lookups.products.get(String(row.product_id)) || '-', bundle: lookups.bundles.get(String(row.bundle_id)) || '-', shelf: lookups.shelves.get(shelfId) || '-', warehouse: lookups.warehouses.get(warehouseId) || '-', main_unit: row.main_unit || productMeta.main_unit || '-', sub_unit: row.sub_unit || productMeta.sub_unit || '-', product_type: PRODUCT_TYPE_LABELS[productMeta.product_type] || productMeta.product_type || '-', material_category: MATERIAL_CATEGORY_LABELS[productMeta.category] || productMeta.category || '-', model_name: productMeta.model_name || '-', catalog_role: productMeta.catalog_role || '-', product_category: productMeta.product_category || '-', brand_name: productMeta.brand_name || '-', product_status: productMeta.status || '-', buy_price: productMeta.buy_price, sell_price: productMeta.sell_price, waste_rate: productMeta.waste_rate };
-        }));
-      } else if (reportId === 'trade') {
+        const report = await loadInventoryReport(() => generation === reportGeneration.current);
+        if (generation !== reportGeneration.current) return;
+        setInventoryProducts(report.options);
+        setRows(report.rows);
+        return;
+      }
+      const lookups = await loadLookups();
+      if (generation !== reportGeneration.current) return;
+      if (reportId === 'trade') {
         const [sales, purchases] = await Promise.all([supabase.from('invoices').select('*').limit(5000), supabase.from('purchase_invoices').select('*').limit(5000)]);
+        if (generation !== reportGeneration.current) return;
         if (sales.error) throw sales.error; if (purchases.error) throw purchases.error;
         setRows([
           ...(sales.data || []).map((row: any) => ({ ...row, ...summarizeInvoiceItems(row), key: `sale-${row.id}`, direction: 'فروش', party: lookups.customers.get(String(row.customer_id)) || '-', assignee: lookups.assigneeLabel(row.assignee_id, row.assignee_type), status_label: INVOICE_STATUS_LABELS[row.status] || row.status || '-' })),
@@ -142,6 +202,7 @@ const ReportsPage: React.FC = () => {
         ]);
       } else if (reportId === 'performance') {
         const [orders, tasks] = await Promise.all([supabase.from('production_orders').select('*').limit(5000), supabase.from('tasks').select('*').eq('related_to_module', 'production_orders').limit(10000)]);
+        if (generation !== reportGeneration.current) return;
         if (orders.error) throw orders.error; if (tasks.error) throw tasks.error;
         const tasksByOrder = new Map<string, any[]>();
         (tasks.data || []).forEach((task: any) => { const key = String(task.related_production_order || ''); if (key) tasksByOrder.set(key, [...(tasksByOrder.get(key) || []), task]); });
@@ -152,6 +213,7 @@ const ReportsPage: React.FC = () => {
         }));
       } else {
         const { data, error } = await supabase.from('stock_transfers').select('*').limit(10000);
+        if (generation !== reportGeneration.current) return;
         if (error) throw error;
         const productionOnly = reportId === 'production_flow';
         setRows((data || []).filter((row: any) => !productionOnly || ['production', 'production_stage'].includes(String(row.transfer_type))).map((row: any) => {
@@ -160,16 +222,20 @@ const ReportsPage: React.FC = () => {
         }));
       }
     } catch (error: any) {
+      if (generation !== reportGeneration.current) return;
       message.error(`خواندن گزارش ناموفق بود: ${error?.message || 'خطای نامشخص'}`);
+      setInventoryProducts([]);
       setRows([]);
-    } finally { setLoading(false); }
+    } finally { if (generation === reportGeneration.current) setLoading(false); }
   }, [loadLookups, message, reportId]);
 
   useEffect(() => { setFilters({}); setNumericFilters({}); setMoreProductFiltersOpen(false); setFromDate(null); setToDate(null); void loadReport(); }, [loadReport]);
 
   const filteredRows = useMemo(() => rows.filter((row) => {
     if (activeReport.dateKey) { const date = dayValue(row[activeReport.dateKey]); if (fromDate && (!date || date < fromDate)) return false; if (toDate && (!date || date > toDate)) return false; }
-    const textMatches = Object.entries(filters).every(([key, value]) => !value || norm(row[key]).includes(norm(value)));
+    const textMatches = Object.entries(filters).every(([key, value]) =>
+      !value || (key === 'product_id' ? row.product_id === value : norm(row[key]).includes(norm(value)))
+    );
     const numericMatches = Object.entries(numericFilters).every(([key, range]) => {
       const value = numeric(row[key]);
       return (range.min === null || range.min === undefined || value >= range.min) && (range.max === null || range.max === undefined || value <= range.max);
@@ -178,6 +244,8 @@ const ReportsPage: React.FC = () => {
   }), [activeReport.dateKey, filters, fromDate, numericFilters, rows, toDate]);
 
   const uniqueOptions = useCallback((key: string) => Array.from(new Set(rows.map((row) => String(row[key] || '')).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'fa')), [rows]);
+  const selectedProduct = reportId === 'inventory' && !loading &&
+    inventoryProducts.find(product => product.value === filters.product_id);
   const columns = useMemo<ColumnsType<any>>(() => activeReport.columns.map((column) => {
     const isNumericColumn = column.kind === 'number' || column.kind === 'price';
     const filterDropdown: ColumnType<any>['filterDropdown'] = ({ setSelectedKeys, selectedKeys, confirm, clearFilters, close }) => {
@@ -197,6 +265,12 @@ const ReportsPage: React.FC = () => {
 
   const totalPrimary = useMemo(() => filteredRows.reduce((sum, row) => sum + numeric(row.delivered_qty ?? row.stock ?? row.quantity), 0), [filteredRows]);
   const totalSecondary = useMemo(() => filteredRows.reduce((sum, row) => sum + numeric(row.required_qty ?? row.sub_stock ?? row.sub_quantity), 0), [filteredRows]);
+  const amountStatistic = (title: string, amount: number, key: 'main_unit' | 'sub_unit') => {
+    const unit = reportId === 'inventory' ? filteredRows[0]?.[key] : undefined;
+    const mixed = reportId === 'inventory' && (!unit || unit === '-' || filteredRows.some(row => row[key] !== unit));
+    return <Card><Statistic title={title} suffix={!mixed && unit}
+      value={mixed ? '—' : toPersianNumber(Math.round(amount * 1000) / 1000)} /></Card>;
+  };
   const totalSales = useMemo(() => filteredRows.filter((row) => row.direction === 'فروش').reduce((sum, row) => sum + numeric(row.total_invoice_amount), 0), [filteredRows]);
   const totalPurchases = useMemo(() => filteredRows.filter((row) => row.direction === 'خرید').reduce((sum, row) => sum + numeric(row.total_invoice_amount), 0), [filteredRows]);
   const productExtraFilters: ReportColumn[] = [
@@ -207,6 +281,15 @@ const ReportsPage: React.FC = () => {
     ? [{ key: 'product_type', title: 'نوع محصول' }, ...(filters.product_type === 'مواد اولیه' ? [{ key: 'material_category', title: 'دسته‌بندی مواد اولیه' }] : []), ...(['بسته نیمه آماده', 'محصول نهایی'].includes(filters.product_type || '') ? [{ key: 'model_name', title: 'نام مدل' }] : [])]
     : [];
   const renderFilterControl = (column: ReportColumn) => {
+    if (reportId === 'inventory' && column.key === 'product') {
+      return <div key={column.key} className="min-w-0">
+        <div className="text-xs mb-1">محصول</div>
+        <Select allowClear showSearch aria-label="محصول برای تفکیک موجودی" optionFilterProp="label"
+          className="w-full" placeholder="همه محصولات" loading={loading} options={inventoryProducts}
+          value={filters.product_id || undefined}
+          onChange={value => setFilters(previous => ({ ...previous, product_id: value || '' }))} />
+      </div>;
+    }
     if (column.kind === 'number' || column.kind === 'price') {
       const range = numericFilters[column.key] || {};
       return <div key={column.key}><div className="text-xs mb-1">{column.title}</div><div className="grid grid-cols-2 gap-1"><InputNumber className="w-full" placeholder="از" value={range.min ?? null} onChange={(value) => setNumericFilters((previous) => ({ ...previous, [column.key]: { ...previous[column.key], min: value == null ? null : Number(value) } }))} /><InputNumber className="w-full" placeholder="تا" value={range.max ?? null} onChange={(value) => setNumericFilters((previous) => ({ ...previous, [column.key]: { ...previous[column.key], max: value == null ? null : Number(value) } }))} /></div></div>;
@@ -218,14 +301,33 @@ const ReportsPage: React.FC = () => {
     const popup = window.open('', '_blank');
     if (!popup) { message.error('باز کردن پنجره چاپ توسط مرورگر مسدود شده است.'); return; }
     popup.opener = null;
-    popup.document.write(html); popup.document.close(); popup.focus(); setTimeout(() => popup.print(), 200);
+    popup.document.write(html); popup.document.close();
+    if (selectedProduct && stockSummary.current?.querySelector('dl')) {
+      const summary = popup.document.importNode(stockSummary.current, true);
+      summary.querySelector('button')?.remove();
+      summary.querySelectorAll('details').forEach(section => { section.open = true; });
+      popup.document.querySelector('table')?.before(summary);
+    }
+    popup.focus(); setTimeout(() => popup.print(), 200);
   };
 
   return <div className="p-4 md:p-6 max-w-[1800px] mx-auto space-y-5" dir="rtl">
     <div className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-2xl font-black text-[#17372a] m-0">گزارش‌ها</h1><p className="text-sm text-gray-500 mt-1 mb-0">گزارش‌های عملیاتی با فیلترهای ترکیبی، بازه زمانی، فیلتر سرستون و چاپ</p></div><div className="flex gap-2"><Button icon={<ReloadOutlined />} loading={loading} onClick={() => void loadReport()}>بروزرسانی</Button><Button type="primary" icon={<PrinterOutlined />} onClick={printReport}>چاپ گزارش</Button></div></div>
     <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3">{REPORTS.map((report) => <button type="button" key={report.id} onClick={() => setReportId(report.id)} className={`text-right rounded-2xl border p-4 transition ${report.id === reportId ? 'border-leather-600 bg-leather-600 text-white shadow-lg' : 'border-gray-200 bg-white hover:border-leather-300'}`}><div className="font-black">{report.title}</div><div className={`mt-1 text-xs ${report.id === reportId ? 'text-white/80' : 'text-gray-500'}`}>{report.description}</div></button>)}</div>
     <Card className="rounded-2xl"><div className="flex flex-wrap items-center justify-between gap-2 mb-4 font-bold"><span className="flex items-center gap-2"><FilterOutlined /> فیلترهای گزارش</span>{reportId === 'inventory' ? <Button size="small" onClick={() => setMoreProductFiltersOpen((value) => !value)}>{moreProductFiltersOpen ? 'بستن فیلترهای بیشتر' : 'فیلترهای بیشتر محصول'}</Button> : null}</div><div className="grid grid-cols-1 md:grid-cols-3 xl:grid-cols-5 gap-3">{activeReport.dateKey ? <><div><div className="text-xs mb-1">از تاریخ</div><PersianDatePicker type="DATE" value={fromDate} onChange={setFromDate} placeholder="بدون محدودیت" /></div><div><div className="text-xs mb-1">تا تاریخ</div><PersianDatePicker type="DATE" value={toDate} onChange={setToDate} placeholder="بدون محدودیت" /></div></> : null}{productContextFilters.map(renderFilterControl)}{activeReport.columns.filter((column) => column.kind !== 'date').map((column) => renderFilterControl(column))}</div>{reportId === 'inventory' && moreProductFiltersOpen ? <div className="mt-4 pt-4 border-t border-gray-100 grid grid-cols-1 md:grid-cols-3 xl:grid-cols-5 gap-3">{productExtraFilters.map(renderFilterControl)}</div> : null}<div className="mt-3"><Button onClick={() => { setFilters({}); setNumericFilters({}); setFromDate(null); setToDate(null); }}>پاک کردن همه فیلترها</Button></div></Card>
-    <div className="grid grid-cols-1 md:grid-cols-3 gap-3"><Card><Statistic title="تعداد ردیف‌های منطبق" value={toPersianNumber(filteredRows.length)} /></Card>{reportId === 'trade' ? <><Card><Statistic title="جمع فروش" value={formatPersianPrice(totalSales)} suffix="تومان" /></Card><Card><Statistic title="جمع خرید" value={formatPersianPrice(totalPurchases)} suffix="تومان" /></Card></> : <><Card><Statistic title="جمع مقدار اصلی" value={toPersianNumber(Math.round(totalPrimary * 1000) / 1000)} /></Card><Card><Statistic title="جمع مقدار فرعی" value={toPersianNumber(Math.round(totalSecondary * 1000) / 1000)} /></Card></>}</div>
+    {selectedProduct && <div ref={stockSummary}>
+      <ProductStockBreakdown productId={selectedProduct.value} productLabel={selectedProduct.label} />
+    </div>}
+    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+      <Card><Statistic title="تعداد ردیف‌های منطبق" value={toPersianNumber(filteredRows.length)} /></Card>
+      {reportId === 'trade' ? <>
+        <Card><Statistic title="جمع فروش" value={formatPersianPrice(totalSales)} suffix="تومان" /></Card>
+        <Card><Statistic title="جمع خرید" value={formatPersianPrice(totalPurchases)} suffix="تومان" /></Card>
+      </> : <>
+        {amountStatistic('جمع مقدار اصلی', totalPrimary, 'main_unit')}
+        {amountStatistic('جمع مقدار فرعی', totalSecondary, 'sub_unit')}
+      </>}
+    </div>
     <Card className="rounded-2xl" title={<span className="font-black">{activeReport.title}</span>} extra={<span className="text-xs text-gray-500">برای فیلتر سریع هر ستون، آیکون فیلتر سرستون را استفاده کنید.</span>}>{loading ? <div className="py-20 text-center"><Spin size="large" /></div> : filteredRows.length === 0 ? <Empty description="داده‌ای مطابق فیلترها یافت نشد." /> : <ResizableTable size="small" rowKey="key" columns={columns} dataSource={filteredRows} pagination={{ pageSize: 50, showSizeChanger: true, pageSizeOptions: [20, 50, 100, 200], showTotal: (total) => `${toPersianNumber(total)} ردیف` }} scroll={{ x: 'max-content' }} />}</Card>
   </div>;
 };

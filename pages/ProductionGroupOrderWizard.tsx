@@ -44,6 +44,7 @@ import { prepareProductionMoves, type TaskChange, type OrderChange } from '../ut
 import { saveReceiptDrafts, confirmLegacyReceipt, productionTransitShelf, receiptChangedEvent } from '../utils/productionReceipts';
 import { materialGroupKey, stageKey, warehouse } from '../utils/productionStagePlan';
 import ProductionReceiptBoard from '../components/production/ProductionReceiptBoard';
+import {OrderSupplyPanel} from '../components/production/LineSupplyPlan';
 import { CREATE_NEW_BUNDLE_VALUE, USE_SOURCE_BUNDLE_VALUE, hasTargetBundleSelection, isCreateNewBundleValue, isUseSourceBundleValue } from '../utils/productionBundles';
 import { loadDestinationBundleOptions, type DestinationBundleOption } from '../utils/destinationBundleOptions';
 import { getAllowNegativeInventory } from '../utils/companySettings';
@@ -1773,7 +1774,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
     if (allowNegativeInventory || shelfIds.length > 0) {
       let shelvesQuery = supabase
         .from('shelves')
-        .select('id, shelf_number, name, warehouses(name)')
+        .select('id, shelf_number, name, warehouses(name,category)')
         .limit(1000);
       if (!allowNegativeInventory) {
         shelvesQuery = shelvesQuery.in('id', shelfIds);
@@ -1782,7 +1783,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
       if (shelvesError) throw shelvesError;
       shelfMap = new Map((shelves || []).map((shelf: any) => {
         const warehouseName = String(shelf?.warehouses?.name || '');
-        const isProductionWarehouse = warehouseName.includes('تولید') || /production/i.test(warehouseName);
+        const isProductionWarehouse = shelf?.warehouses?.category==='production' || warehouseName.includes('تولید') || /production/i.test(warehouseName);
         const label = `${shelf.shelf_number || shelf.name || 'قفسه بدون عنوان'}${warehouseName ? ` - ${warehouseName}` : ''}`;
         return [String(shelf.id), { label, isProductionWarehouse }];
       }));
@@ -3047,6 +3048,8 @@ const ProductionGroupOrderWizard: React.FC = () => {
 
   const renderStartStep = () => (
     <Card className="rounded-2xl">
+      {!startStepPreparing && startFormMode==='list' && groupStatus!=='completed' && selectedOrderIds.length>0 &&
+        <OrderSupplyPanel orderIds={selectedOrderIds}/>}
       <ProductionReceiptBoard orderIds={selectedOrderIds} refreshRef={refreshReceiptBoard} />
       <div className="space-y-4">
         <div className="rounded-xl border border-gray-200 bg-gray-50 p-3 text-xs text-gray-600">
@@ -3109,6 +3112,7 @@ const ProductionGroupOrderWizard: React.FC = () => {
             <StartProductionModal
               inline
               open
+              supplyOrderIds={selectedOrderIds}
               loading={isStartingGroup}
               materials={startMaterials}
               orderName={groupName || 'سفارش گروهی'}

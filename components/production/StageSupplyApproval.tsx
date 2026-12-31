@@ -2,6 +2,7 @@ import {useCallback,useEffect,useRef,useState} from 'react';
 import {Alert,Button,Input} from 'antd';
 import {workerNumber} from '../../utils/workerPortal';
 import {receiptSupplyGateway,type ReceiptSupplyGateway,type ReceiptSupplyItem} from '../../utils/stageSupply';
+import {ItemSupplyExplanation} from './LineSupplyPlan';
 
 type Props = {
   receiptId:string;
@@ -69,7 +70,7 @@ export default function StageSupplyApproval({
   }
 
   const compact=!!onReady;
-  const visible=compact?items.filter(item=>needsApproval(item)||aboveShortage(item)):items;
+  const visible=compact?items.filter(item=>item.stock||needsApproval(item)||aboveShortage(item)):items;
   return <div className="space-y-2" aria-live="polite">
     {busy&&<p>در حال بررسی نیاز مرحله…</p>}
     {error&&<Alert type="error" message={error}/>}
@@ -77,11 +78,12 @@ export default function StageSupplyApproval({
       description="پس از تأیید دریافت، مقدار تحویلی به موجودی مرحله اضافه می‌شود. مصرف جداگانه ثبت می‌شود و ماندهٔ آزاد را می‌توانید به سفارش بعدی اختصاص دهید."/>}
     {visible.map(item=><div className="rounded border p-3" key={item.product_id}>
       <strong>{item.name}</strong>
+      <ItemSupplyExplanation item={item}/>
       <p>مقدار رسید {workerNumber(item.requested)} {item.unit}</p>
-      {item.shortage!=null?<p>کسری فعلی مرحله {workerNumber(item.shortage)} {item.unit}</p>
+      {item.shortage!=null?(!item.stock&&<p>کسری فعلی مرحله {workerNumber(item.shortage)} {item.unit}</p>)
         :<p>نیاز این ماده از مسیر سفارش قابل محاسبه نیست. شناسنامه را بررسی کنید.</p>}
       {item.shortage!=null&&aboveShortage(item)&&<p>بیش از کسری {workerNumber(item.requested-item.shortage)} {item.unit}</p>}
-      {item.required!=null&&<details>
+      {item.required!=null&&!item.stock&&<details>
         <summary>جزئیات محاسبهٔ کسری</summary>
         <p>نیاز کل {workerNumber(item.required)} · نیاز باقی‌مانده {workerNumber(item.remaining??0)}</p>
         {item.consumed!=null&&<p>مصرف ثبت‌شده {workerNumber(item.consumed)} {item.unit}</p>}

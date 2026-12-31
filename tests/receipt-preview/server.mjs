@@ -86,6 +86,7 @@ const server=http.createServer((req,res)=>{
           transfers:moves.map(m=>({transfer_type:'production',production_order_id:ids.order,product_id:m.product_id,delivered_qty:m.quantity,required_qty:m.quantity,from_shelf_id:m.from_shelf_id,to_shelf_id:m.to_shelf_id,source_bundle_id:m.bundle_id,target_bundle_id:m.target_bundle_id,bundle_id:m.target_bundle_id})),factors:{[ids.product]:1}})]);data=true;
       } else if(req.url==='/api/rpc'){
         const a=body.args||{};
+        if(body.name==='line_supply_overview')throw Object.assign(new Error('Legacy supply preview'),{code:'PGRST202'});
         if(body.name==='my_worker_task')data=(await db.query('select my_worker_task($1) d',[a.task_id])).rows[0].d;
         else if(body.name==='my_material_workspace')data=(await db.query('select my_material_workspace($1) d',[a.task_key||null])).rows[0].d;
         else if(body.name==='my_station_material_workspace')data=(await db.query('select my_station_material_workspace($1) d',[a.manage||false])).rows[0].d;

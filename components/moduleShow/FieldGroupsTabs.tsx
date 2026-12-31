@@ -3,6 +3,7 @@ import { Tabs } from 'antd';
 import EditableTable from '../EditableTable';
 import { FieldType } from '../../types';
 import ProductStockMovementsPanel from '../products/ProductStockMovementsPanel';
+import ProductStockBreakdown from '../products/ProductStockBreakdown';
 import ShelfInventoryPanel from '../shelves/ShelfInventoryPanel';
 import ShelfStockMovementsPanel from '../shelves/ShelfStockMovementsPanel';
 
@@ -116,6 +117,13 @@ const FieldGroupsTabs: React.FC<FieldGroupsTabsProps> = ({
       </div>
       {block.tableColumns && (
         <div className="mt-6">
+          {moduleId === 'products' && block.id === 'product_inventory' && activeTabKey === block.id &&
+            recordId && data?.catalog_role !== 'parent' &&
+            ['stock', 'shelf_id', 'warehouse_id'].every(key =>
+              canViewField?.(key) !== false && canViewField?.(`product_inventory.${key}`) !== false
+            ) && <div className="mb-4">
+              <ProductStockBreakdown productId={recordId} refreshSignal={inventoryRefreshSignal} />
+            </div>}
           {(moduleId === 'shelves' && block.id === 'shelf_inventory') ? (
             <ShelfInventoryPanel
               block={block}

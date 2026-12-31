@@ -3,6 +3,7 @@ import { pendingReceiptAmount } from '../../utils/productionReceiptModel';
 import { workerNumber } from '../../utils/workerPortal';
 import type { WorkerOutputRow, WorkerTaskContext } from '../../utils/workerTask';
 import { SupplyWarnings } from './WorkerTaskReadiness';
+import {ItemSupplyExplanation} from '../production/LineSupplyPlan';
 
 type TaskSections = { context: WorkerTaskContext; pending: WorkerOutputRow[] };
 
@@ -20,6 +21,7 @@ export function WorkerOrderMaterials({ context, pending, items, refreshButton, a
         <strong>موجودی این سفارش در مرحله: {workerNumber(item.own_stock)} {item.unit}</strong>
         <p>مصرف ثبت‌شده {workerNumber(item.consumed)} {item.unit}</p>
         <p>ماندهٔ قابل تخصیص به سفارش بعدی {workerNumber(item.own_free)} {item.unit}</p>
+        {item.stock&&item.remaining<=item.own_stock&&<ItemSupplyExplanation item={item}/>}
       </article>)}
       {!stock.length && <p>موجودی مواد اولیه برای این سفارش در این مرحله ثبت نشده است.</p>}
       {!!context.bundles.length && <details>
@@ -41,12 +43,14 @@ export function WorkerOrderMaterials({ context, pending, items, refreshButton, a
       {!context.orderComplete && <SupplyWarnings items={gaps} rows={pending}/>}
       {gaps.map(item => <article key={item.product_id}>
         <h3>{item.name}</h3>
+        {item.stock?<ItemSupplyExplanation item={item}/>:<>
         <p>ماندهٔ نیاز {workerNumber(item.remaining)} {item.unit}</p>
         <p>موجودی این سفارش در مرحله: {workerNumber(item.own_stock)} | ماندهٔ آزاد سفارش‌های دیگر: {workerNumber(item.reusable_stock)} {item.unit}</p>
         <p>کمبود فعلی در مرحله {workerNumber(pendingReceiptAmount({sent:item.remaining,received:item.own_stock}))} {item.unit}</p>
         {item.in_transit > 0 && <p>در راه و در انتظار دریافت {workerNumber(item.in_transit)} {item.unit}</p>}
         {item.drafted > 0 && <p>پیش‌نویس در انتظار ارسال {workerNumber(item.drafted)} {item.unit}</p>}
         <strong>{item.shortage > 0 ? `کسری برای درخواست از انبار: ${workerNumber(item.shortage)} ${item.unit}` : 'درخواست دوباره از انبار لازم نیست.'}</strong>
+        </>}
         {allocation(item)}
       </article>)}
     </details>

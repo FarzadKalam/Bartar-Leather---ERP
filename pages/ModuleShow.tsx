@@ -20,6 +20,7 @@ import FieldGroupsTabs from '../components/moduleShow/FieldGroupsTabs';
 import TablesSection from '../components/moduleShow/TablesSection';
 import PrintSection from '../components/moduleShow/PrintSection';
 import StartProductionModal, { type StartMaterialGroup, type StartMaterialPiece, type StartMaterialDeliveryRow } from '../components/production/StartProductionModal';
+import {OrderSupplyDetails} from '../components/production/LineSupplyPlan';
 import {
   type DeliveryType,
   adaptDeliveryRowForTargetGroup,
@@ -2863,6 +2864,8 @@ const ModuleShow: React.FC = () => {
 
   return (
     <div className="p-4 pt-1 md:p-6 md:pt-1 max-w-[1600px] mx-auto pb-20 transition-all overflow-hidden pl-0 md:pl-16 scrollbar-wide">
+      {moduleId==='production_orders'&&id&&data&&!['completed','cancelled','canceled'].includes(data.status)&&
+        <OrderSupplyDetails key={id} orderId={id}/>}
       {(moduleId === 'production_orders' || moduleId === 'tasks') && (moduleId === 'production_orders' ? id : data?.related_production_order) && <ProductionReceiptBoard orderIds={[moduleId === 'production_orders' ? id! : data.related_production_order]} onChanged={() => { void fetchRecord(); }} />}
       <div className="mb-4 md:mb-0">
         <RelatedSidebar
@@ -3024,6 +3027,7 @@ const ModuleShow: React.FC = () => {
         <>
           <StartProductionModal
             open={productionModal === 'start'}
+            supplyOrderIds={id?[String(id)]:[]}
             loading={statusLoading}
             materials={startMaterials}
             orderName={String(data?.name || '')}

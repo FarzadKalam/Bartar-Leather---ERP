@@ -3,6 +3,7 @@ import {Alert,Button,Card,InputNumber,Spin} from 'antd';
 import {allocateStageSupply,loadStageSupply,type StageSupplyItem,type AllocationCommand} from '../../utils/stageSupply';
 import {workerNumber} from '../../utils/workerPortal';
 import {receiptChangedEvent} from '../../utils/productionReceipts';
+import {ItemSupplyExplanation} from './LineSupplyPlan';
 
 export type SupplyView = {
  items:StageSupplyItem[];
@@ -48,12 +49,14 @@ export default function StageMaterialSupply({taskId,canAllocate=true,online=true
   {!loading&&!error&&renderSummary?.(items)}
   <Spin spinning={loading}>{items.map(item=><article key={item.product_id} className="rounded-lg border p-3 my-3">
    <strong>{item.name}</strong>
+   {item.stock?<ItemSupplyExplanation item={item}/>:<>
    <p>نیاز کل {workerNumber(item.required)} · ماندهٔ نیاز این سفارش {workerNumber(item.remaining)} {item.unit}</p>
    {item.consumed!=null&&<p>مصرف ثبت‌شده {workerNumber(item.consumed)} {item.unit}</p>}
    <p>موجودی این سفارش در مرحله: {workerNumber(item.own_stock)} | ماندهٔ آزاد سفارش‌های دیگر: {workerNumber(item.reusable_stock)} {item.unit}</p>
    {item.own_free!=null&&<p>ماندهٔ قابل تخصیص به سفارش بعدی {workerNumber(item.own_free)} {item.unit}</p>}
    {(item.in_transit>0||item.drafted>0)&&<p>در راه: {workerNumber(item.in_transit)} | پیش‌نویس تحویل: {workerNumber(item.drafted)} {item.unit}</p>}
    <p><strong>{item.shortage>0?`کسری برای درخواست از انبار: ${workerNumber(item.shortage)} ${item.unit}`:'تحویل تازه از انبار لازم نیست.'}</strong></p>
+   </>}
    {allocation(item)}
   </article>)}{!loading&&!error&&!items.length&&<p>نیاز مستقیم به مواد خام برای این مرحله تعریف نشده است.</p>}</Spin>
   <p className="text-sm">مصرف جدا از تحویل ثبت می‌شود. پس از کنارگذاشتن نیاز هر سفارش، ماندهٔ آزاد برای سفارش بعدی قابل تخصیص است. پیش از تخصیص، مقدار و برای چرم، جا شدن الگو را بررسی کنید. اگر موجودی واقعی با مقدار ثبت‌شده تفاوت دارد، از «شمارش و بررسی اختلاف موجودی» استفاده کنید.</p>

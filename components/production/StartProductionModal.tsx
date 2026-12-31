@@ -9,6 +9,7 @@ import { toPersianNumber } from '../../utils/persianNumberFormatter';
 import { HARD_CODED_UNIT_OPTIONS } from '../../utils/unitConversions';
 import { CREATE_NEW_BUNDLE_VALUE, USE_SOURCE_BUNDLE_VALUE } from '../../utils/productionBundles';
 import DeliveryProgressBar from './DeliveryProgressBar';
+import {SupplyHeader,SupplyExplanation,useOrderSupply} from './LineSupplyPlan';
 import {
   type DeliveryType,
   calculatePieceQuantity,
@@ -96,6 +97,7 @@ export type StartMaterialGroup = {
 };
 
 interface StartProductionModalProps {
+  supplyOrderIds?:string[];
   open: boolean;
   loading: boolean;
   materials: StartMaterialGroup[];
@@ -218,6 +220,7 @@ const getUnitSummaryLabel = (units: Array<string | null | undefined>) => {
 };
 
 const StartProductionModal: React.FC<StartProductionModalProps> = ({
+  supplyOrderIds=[],
   open,
   loading,
   materials,
@@ -243,6 +246,7 @@ const StartProductionModal: React.FC<StartProductionModalProps> = ({
   onProductionStageChange,
   onConfirmGroup,
 }) => {
+  const report=useOrderSupply(supplyOrderIds,open);
   const [selectedRowKeysByGroup, setSelectedRowKeysByGroup] = useState<Record<string, string[]>>({});
   const [transferDialog, setTransferDialog] = useState<{
     sourceGroupIndex: number;
@@ -371,12 +375,14 @@ const StartProductionModal: React.FC<StartProductionModalProps> = ({
           لطفا مقادیر مواد اولیه تحویل شده به خط تولید را وارد کنید.
         </div>
 
+        <SupplyHeader report={report}/>
         {materials.length === 0 ? (
           <div className="rounded-xl border border-gray-200 bg-gray-50 p-3 text-xs text-gray-400">
             موردی ثبت نشده است.
           </div>
         ) : (
           materials.map((group, groupIndex) => {
+            const plan=report.data?.plans.get(group.selectedProductId||'');
             const sourceBundleOptions = group.selectedProductId
               ? (sourceBundleOptionsByProduct[group.selectedProductId] || [])
               : [];
@@ -435,7 +441,7 @@ const StartProductionModal: React.FC<StartProductionModalProps> = ({
                       {group.selectedProductCode ? ` (${group.selectedProductCode})` : ''}
                     </div>
                     <div className={`text-[11px] mt-0.5 ${headerMetaClass}`}>
-                      مورد نیاز کل: <span className="font-semibold">{formatQty(group.totalUsage || 0)}</span>
+                      مصرف کل طبق شناسنامه <span className="font-semibold">{formatQty(group.totalUsage || 0)}</span>
                       {consumptionUnitLabel ? <span className="font-semibold mr-1">{consumptionUnitLabel}</span> : null}
                       {consumptionSubUnitLabel ? (
                         <>
@@ -445,7 +451,7 @@ const StartProductionModal: React.FC<StartProductionModalProps> = ({
                         </>
                       ) : null}
                       <span className="mx-1">|</span>
-                      تحویل شده کل: <span className="font-semibold">{formatQty(totalDeliveredWithHistory)}</span>
+                      جمع فرم‌ها با این نوبت <span className="font-semibold">{formatQty(totalDeliveredWithHistory)}</span>
                       {deliveryUnitLabel ? <span className="font-semibold mr-1">{deliveryUnitLabel}</span> : null}
                       {subUnitLabel ? (
                         <>
@@ -455,11 +461,11 @@ const StartProductionModal: React.FC<StartProductionModalProps> = ({
                         </>
                       ) : null}
                     </div>
-                    <DeliveryProgressBar
+                    {!report.enabled && <DeliveryProgressBar
                       delivered={totalDeliveredWithHistory}
                       required={Math.max(0, parseNumberInput(group.totalUsage))}
                       className="max-w-md text-white/90"
-                    />
+                    />}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <Button
@@ -482,6 +488,9 @@ const StartProductionModal: React.FC<StartProductionModalProps> = ({
                   </div>
                 </div>
 
+                {plan?<SupplyExplanation plan={plan}/>:report.data&&<p className="p-3 text-sm">
+                  نیاز خالص این ماده مشخص نیست. انتخاب کالا و مرحلهٔ دریافت را بررسی کنید.
+                </p>}
                 {!group.collapsed && (
                   <div className="p-3">
                     {Array.isArray(group.orderRequirements) && group.orderRequirements.length > 0 ? (
@@ -1448,11 +1457,11 @@ const StartProductionModal: React.FC<StartProductionModalProps> = ({
                                   </>
                                 ) : null}
                               </span>
-                              <span className={diffClass}>
+                              {!report.enabled&&<span className={diffClass}>
                                 اختلاف مقدار تحویل شده با مقدار مورد نیاز: {formatQty(diff)}
                                 {deliveryUnitLabel ? <span className="mr-1">{deliveryUnitLabel}</span> : null}
-                              </span>
-                              {subUnitLabel ? (
+                              </span>}
+                              {!report.enabled&&subUnitLabel ? (
                                 <span className={subDiff > 0 ? 'text-green-700 font-semibold' : subDiff < 0 ? 'text-red-700 font-semibold' : 'text-gray-700 font-medium'}>
                                   اختلاف مقدار تحویل شده با مقدار مورد نیاز (واحد فرعی): {formatQty(subDiff)}
                                   <span className="mr-1">{subUnitLabel}</span>
