@@ -1,4 +1,4 @@
-import { useCallback,useEffect,useRef,useState } from 'react';
+import { lazy,Suspense,useCallback,useEffect,useRef,useState } from 'react';
 import { Alert,Button,Empty,Spin } from 'antd';
 import {workerAction,workerNumber,type WorkerInbox,type workerReceiptCommand} from '../../utils/workerPortal';
 import type {WorkerAccess,WorkerHomeGateway,WorkerTab} from '../../utils/workerHome';
@@ -19,6 +19,8 @@ import type { WorkerTaskContext, WorkerOutputCommand } from '../../utils/workerT
 import type {StageSupplyItem,AllocationCommand,ReceiptSupplyGateway} from '../../utils/stageSupply';
 import './worker.css';
 import './workerHome.css';
+
+const WorkerSupplementalProduction = lazy(() => import('./WorkerSupplementalProduction'));
 
 export type WorkerGateway={load:(page:number)=>Promise<WorkerInbox>;submit:(command:ReturnType<typeof workerReceiptCommand>)=>Promise<void>;
  home?:WorkerHomeGateway;
@@ -92,6 +94,9 @@ export default function WorkerPortalView({gateway,onLogout,initialTab='tasks'}:{
     {tab==='quality'&&data?.can_review_quality&&<WorkerQualityCases key="quality" online={online} canDecide={data.can_decide_quality===true} onChanged={refresh} back={()=>navigate('services')}/>}
     {tab==='rework'&&<WorkerQualityCases key="rework" source online={online}
       canDecide={data?.has_rework===true&&data.can_confirm} onChanged={refresh} back={()=>navigate('services')}/>}
+    {tab==='supplemental'&&<Suspense fallback={<Spin/>}>
+      <WorkerSupplementalProduction online={online} back={changed=>{navigate('services');if(changed)refresh();}}/>
+    </Suspense>}
     {tab==='operations'&&<WorkerOperations/>}
     {tab==='commerce'&&<WorkerCommerce/>}
     {tab==='materials'&&<WorkerMaterialCases online={online}/>}

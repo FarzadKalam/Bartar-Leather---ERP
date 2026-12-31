@@ -16,4 +16,10 @@ for (const transfer_type of ['stock_adjustment','waste']) {
 }
 assert.equal(stationMovement({...discarded,notes:null},origins)?.label,'پروندهٔ قدیمی نیازمند بررسی');
 assert.equal(stationCaseOrigins([holding,{...holding,source_bundle_id:'other'}]).get('case-a'),null);
+const supplemental = {supplemental_id:'r',production_order_id:'o',transfer_type:'production',
+  supplemental_kind:'byproduct',supplemental_phase:'consume',source_bundle_id:'lot'};
+assert.deepEqual(stationMovement(supplemental,origins),{originalBundle:'lot',label:'مصرف مواد محصول جانبی'});
+assert.equal(stationMovement({...supplemental,supplemental_phase:'create',supplemental_kind:'extra'},origins)?.label,'ورود اضافه‌تولید');
+assert.equal(stationMovement({...supplemental,supplemental_id:null},origins),undefined);
+assert.equal(stationMovement({...supplemental,supplemental_phase:'other'},origins),undefined);
 console.log('Station report links and count directions passed');

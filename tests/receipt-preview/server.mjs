@@ -1,4 +1,5 @@
 // Isolated, disposable PostgreSQL. Never reads env files or production credentials.
+import {supplementalDatabase} from '../fixtures/supplementalDatabase.mjs';
 import {qualityDatabase} from '../fixtures/qualityDatabase.mjs';
 import {randomUUID} from 'node:crypto';
 import http from 'node:http';
@@ -56,6 +57,14 @@ const server=http.createServer((req,res)=>{
       else if(req.url==='/api/stageRoutes'){await db.close();fixture=await receiptDatabase();cuttingContext=null;stageOutputContext=await stageRoutePreview(fixture);data=true;}
       else if(req.url==='/api/cutting'){await db.close();fixture=await receiptDatabase();await installCuttingConversion(fixture.db);stageOutputContext=null;cuttingContext=await cuttingPreview(fixture);data=true;}
       else if(req.url==='/api/worker'){await db.close();fixture=await workerPreview(await receiptDatabase());await installHistory(fixture.db);stageOutputContext=null;cuttingContext=null;data=true;}
+      else if(req.url==='/api/supplemental'){
+        await db.close();fixture=await supplementalDatabase();stageOutputContext=null;cuttingContext=null;
+        for(const name of ['20261231_supplemental_production','20261231_supplemental_workspace']){
+          await fixture.db.exec(await readFile(new URL('../../migrations/'+name+'.sql',import.meta.url),'utf8'));
+        }
+        await fixture.user(fixture.ids.receiver);
+        data=true;
+      }
       else if(req.url==='/api/quality'){
         await db.close();fixture=await qualityDatabase();stageOutputContext=null;cuttingContext=null;
         for(const name of ['20261231_receipt_quality','20261231_quality_visibility','20261231_quality_disposition','20261231_quality_replacement']){
@@ -106,6 +115,10 @@ const server=http.createServer((req,res)=>{
         if(body.name==='line_supply_overview')throw Object.assign(new Error('Legacy supply preview'),{code:'PGRST202'});
         if(body.name==='my_worker_task')data=(await db.query('select my_worker_task($1) d',[a.task_id])).rows[0].d;
         else if(body.name==='list_my_production_rework')data=(await db.query('select list_my_production_rework() d')).rows[0].d;
+        else if(body.name==='my_supplemental_production')data=(await db.query('select my_supplemental_production() d')).rows[0].d;
+        else if(['submit_supplemental_production','decide_supplemental_production'].includes(body.name)){
+          await db.query('select '+body.name+'($1)',[JSON.stringify(a.command)]);data=null;
+        }
         else if(body.name==='list_production_quality_cases')data=(await db.query('select list_production_quality_cases() d')).rows[0].d;
         else if(body.name==='decide_production_quality_case'){await db.query('select decide_production_quality_case($1)',[JSON.stringify(a.command)]);data=null;}
         else if(body.name==='my_material_workspace')data=(await db.query('select my_material_workspace($1) d',[a.task_key||null])).rows[0].d;

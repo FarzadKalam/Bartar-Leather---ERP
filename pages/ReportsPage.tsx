@@ -26,7 +26,7 @@ const REPORTS: ReportDefinition[] = [
   {
     id: 'movements', title: 'گردش موجودی', description: 'دفتر گردش ورود، خروج و جابه‌جایی بسته‌ها', dateKey: 'delivered_at',
     columns: [
-      { key: 'delivered_at', title: 'تاریخ تحویل', kind: 'date' }, { key: 'transfer_type_label', title: 'نوع تردد', kind: 'status' }, { key: 'production_order', title: 'سفارش تولید' }, { key: 'product', title: 'محصول' }, { key: 'bundle', title: 'بسته محصول' }, { key: 'case_bundle', title: 'بستهٔ مبدأ پرونده' },
+      { key: 'delivered_at', title: 'تاریخ تحویل', kind: 'date' }, { key: 'transfer_type_label', title: 'نوع تردد', kind: 'status' }, { key: 'production_order', title: 'سفارش تولید' }, { key: 'product', title: 'محصول' }, { key: 'bundle', title: 'بسته محصول' }, { key: 'case_bundle', title: 'بستهٔ مبدأ پرونده' }, { key: 'supplemental_id', title: 'شناسهٔ گزارش تولید مازاد' },
       { key: 'from_shelf', title: 'قفسه برداشت' }, { key: 'to_shelf', title: 'قفسه ورود' }, { key: 'delivered_qty', title: 'مقدار اصلی', kind: 'number' }, { key: 'main_unit', title: 'واحد اصلی' }, { key: 'required_qty', title: 'مقدار فرعی', kind: 'number' }, { key: 'sub_unit', title: 'واحد فرعی' }, { key: 'registrar', title: 'ثبت کننده' },
     ],
   },
@@ -41,7 +41,7 @@ const REPORTS: ReportDefinition[] = [
     id: 'production_flow', title: 'مصرف و خروجی تولید', description: 'گردش کالاهای مرتبط با تولید و مراحل تولید', dateKey: 'delivered_at',
     columns: [
       { key: 'delivered_at', title: 'تاریخ تحویل', kind: 'date' }, { key: 'transfer_type_label', title: 'نوع حرکت', kind: 'status' }, { key: 'production_order', title: 'سفارش تولید' },
-      { key: 'product', title: 'محصول' }, { key: 'bundle', title: 'بسته محصول' }, { key: 'case_bundle', title: 'بستهٔ مبدأ پرونده' }, { key: 'from_shelf', title: 'مبدا' }, { key: 'to_shelf', title: 'مقصد' }, { key: 'delivered_qty', title: 'مقدار اصلی', kind: 'number' }, { key: 'main_unit', title: 'واحد اصلی' }, { key: 'required_qty', title: 'مقدار فرعی', kind: 'number' }, { key: 'sub_unit', title: 'واحد فرعی' },
+      { key: 'product', title: 'محصول' }, { key: 'bundle', title: 'بسته محصول' }, { key: 'case_bundle', title: 'بستهٔ مبدأ پرونده' }, { key: 'supplemental_id', title: 'شناسهٔ گزارش تولید مازاد' }, { key: 'from_shelf', title: 'مبدا' }, { key: 'to_shelf', title: 'مقصد' }, { key: 'delivered_qty', title: 'مقدار اصلی', kind: 'number' }, { key: 'main_unit', title: 'واحد اصلی' }, { key: 'required_qty', title: 'مقدار فرعی', kind: 'number' }, { key: 'sub_unit', title: 'واحد فرعی' },
     ],
   },
   {

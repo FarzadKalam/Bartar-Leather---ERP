@@ -19,7 +19,7 @@ export function WorkerHeader({name,role,refresh,busy,account,detail}:{name?:stri
 }
 
 export function WorkerNav({tab,navigate,incoming,outgoing,more}:{tab:WorkerTab;navigate:Navigate;incoming:number;outgoing:number;more:boolean}){
-  const active=tab==='receivedHistory'?'history':['account','commerce','operations','materials','quality','rework'].includes(tab)?'services':tab;
+  const active=tab==='receivedHistory'?'history':['account','commerce','operations','materials','quality','rework','supplemental'].includes(tab)?'services':tab;
   const pages=[
     {key:'tasks',label:'کارهای من',Icon:CheckSquareOutlined,count:0},
     {key:'receive',label:'دریافت',Icon:DownSquareOutlined,count:incoming},
@@ -45,6 +45,7 @@ export function ServiceIcon({tab}:{tab:WorkerTab}){
 
 export function WorkerServices({access,navigate,canReviewQuality,hasRework}:{access?:WorkerAccess;navigate:Navigate;canReviewQuality?:boolean;hasRework?:boolean}){
   const links:{tab:WorkerTab;label:string}[]=[{tab:'materials',label:'برگشت، ضایعات و تسویه'}];
+  links.push({tab:'supplemental',label:'اضافه‌تولید و محصول جانبی'});
   if(hasRework) links.push({tab:'rework',label:'دوباره‌کاری‌های من'});
   if(canReviewQuality)links.push({tab:'quality',label:'کنترل کیفیت و قرنطینه'});
   if(access?.commerce?.length!==0)links.push({tab:'commerce',label:'خرید و فروش با QR'});

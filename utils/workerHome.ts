@@ -9,7 +9,7 @@ export type WorkerAccess = {
   commerce: string[] | null;
 };
 export type WorkerOrderInfo = {code?: string; image?: string};
-export type WorkerTab = 'tasks'|'receive'|'send'|'history'|'receivedHistory'|'services'|'operations'|'commerce'|'materials'|'quality'|'rework'|'account';
+export type WorkerTab = 'tasks'|'receive'|'send'|'history'|'receivedHistory'|'services'|'operations'|'commerce'|'materials'|'quality'|'rework'|'supplemental'|'account';
 export type WorkerShortcut = {tab:'operations'|'commerce'|'materials'; label:string};
 export type WorkerHomeGateway = {
   loadAccess: () => Promise<WorkerAccess>;

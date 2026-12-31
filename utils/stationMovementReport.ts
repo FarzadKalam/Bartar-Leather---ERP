@@ -1,4 +1,7 @@
 type Movement = {
+  supplemental_id?: string | null;
+  supplemental_kind?: string | null;
+  supplemental_phase?: string | null;
   material_case_id?: string | null;
   production_order_id?: string | null;
   product_id?: string | null;
@@ -29,6 +32,12 @@ const legacyPlus = ['اضافه موجودی؛ علل طبق ردیف‌های �
 const legacyMinus = ['کسری موجودی؛ علل طبق ردیف‌های تأیید مدیر', 'اضافه‌برداشت؛ اصلاح مانده با تأیید مدیر'];
 
 export function stationMovement(row: Movement, origins: ReadonlyMap<string, string | null>) {
+  if (row.supplemental_id && row.production_order_id && row.transfer_type === 'production' &&
+      (row.supplemental_kind === 'extra' || row.supplemental_kind === 'byproduct')) {
+    const kind = row.supplemental_kind === 'extra' ? 'اضافه‌تولید' : 'محصول جانبی';
+    if (row.supplemental_phase === 'consume') return {originalBundle: row.source_bundle_id, label: 'مصرف مواد ' + kind};
+    if (row.supplemental_phase === 'create') return {originalBundle: undefined, label: 'ورود ' + kind};
+  }
   if (!row.material_case_id || !row.production_order_id) return;
   const source = origins.get(row.material_case_id);
   if (row.transfer_type === 'production_stage') {

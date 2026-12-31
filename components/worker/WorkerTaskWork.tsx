@@ -14,6 +14,7 @@ import WorkerGroupReceipt from './WorkerGroupReceipt';
 import WorkerTaskIncoming from './WorkerTaskIncoming';
 import WorkerOutputReview, { OutputAmount } from './WorkerOutputReview';
 
+const WorkerSupplementalProduction = lazy(() => import('./WorkerSupplementalProduction'));
 const CompleteProductionVariant = lazy(() => import('../production/CompleteProductionVariant'));
 
 function TaskMaterialCases({taskId,online}:{taskId:string;online:boolean}) {
@@ -30,6 +31,7 @@ export default function WorkerTaskWork({ taskId, orderCode, gateway, online, can
  taskId:string; orderCode?:string; gateway:WorkerGateway; online:boolean; canConfirm:boolean; onBack:()=>void; onReceipts:()=>void;
 }) {
  const [context,setContext]=useState<WorkerTaskContext|null>(null);
+ const [supplemental,setSupplemental]=useState(false);
  const [receiving,setReceiving]=useState<ReceiptGroup|null>(null);
  const [review,setReview]=useState<WorkerOutputCommand|null>(null);
  const pendingSection=useRef<HTMLElement>(null);
@@ -63,7 +65,7 @@ export default function WorkerTaskWork({ taskId, orderCode, gateway, online, can
   finally{if(current===generation.current)setLoading(false);}
  }
  useEffect(()=>{void load();return()=>{generation.current++;};},[taskId,gateway]);
- useEffect(()=>{window.scrollTo({top:0,behavior:'auto'});},[receiving]);
+ useEffect(()=>{window.scrollTo({top:0,behavior:'auto'});},[receiving,supplemental]);
  const plan=context?workerTaskOutputs(context):{rows:[],final:[]};
  const progress=workerOutputProgress(plan.rows,context?.quantity||0);
  const disabled=busy||loading||!online||!context?.canSubmit||uncertain||!!review;
@@ -97,6 +99,12 @@ export default function WorkerTaskWork({ taskId, orderCode, gateway, online, can
   finally{inFlight.current=false;setBusy(false);}
  }
  return <>
+  {supplemental&&<Suspense fallback={<Spin/>}>
+  <WorkerSupplementalProduction online={online} taskId={taskId} back={changed=>{
+   setSupplemental(false);
+   if(changed){setSupplyRefresh(value=>value+1);void load('received');}
+  }}/>
+ </Suspense>}
   {receiving&&<WorkerGroupReceipt key={receiving.id} group={receiving} gateway={gateway} online={online}
    canConfirm={canConfirm} backLabel="بازگشت به همین کار" onClose={()=>setReceiving(null)}
    onDone={()=>{setReceiving(null);setSuccess('دریافت شما ثبت شد.');void load('received');}}/>}
@@ -104,7 +112,7 @@ export default function WorkerTaskWork({ taskId, orderCode, gateway, online, can
    online={online} busy={busy||loading} uncertain={uncertain} error={error}
    onEdit={()=>{setReview(null);requestAnimationFrame(()=>pendingSection.current?.scrollIntoView({block:'start'}));}}
    onRefresh={()=>{setSupplyRefresh(value=>value+1);void load();}} onSubmit={()=>void submit()}/>}
-  <section hidden={!!receiving||!!review} className="worker-receipt" aria-label="انجام کار و تحویل بعدی">
+  <section hidden={!!receiving||!!review||supplemental} className="worker-receipt" aria-label="انجام کار و تحویل بعدی">
   <div className="worker-task-toolbar"><Button disabled={busy} onClick={onBack}>بازگشت به کارهای من</Button><Button aria-label="تازه‌سازی کار" disabled={busy||!online} loading={loading} onClick={()=>{setSupplyRefresh(value=>value+1);void load();}}>تازه‌سازی کار</Button></div>
   {!review&&error}
   {success&&<Alert type="success" role="status" showIcon message={success}/>}
@@ -118,7 +126,7 @@ export default function WorkerTaskWork({ taskId, orderCode, gateway, online, can
     {!!plan.rows.length&&<><p>مجموعهٔ کامل ارسال‌شده: {workerNumber(progress.sentProducts)} از {workerNumber(context.quantity)}</p><p>مجموعهٔ تأییدشده توسط نفر بعد: {workerNumber(progress.acceptedProducts)} از {workerNumber(context.quantity)}</p></>}
    </div>
    {context.onHold&&<Alert type="warning" message="تولید متوقف است؛ فعلاً تحویل تازه ثبت نمی‌شود."/>}
-   {context.orderComplete&&<Alert type="success" message="این سفارش بسته شده است؛ خروجی تازه ثبت نمی‌شود."/>}
+   {context.orderComplete&&<Alert type="success" message="سفارش تکمیل شده است. تولید از ماندهٔ آزاد را در «اضافه‌تولید و محصول جانبی» گزارش کنید."/>}
    {gateway.loadSupply&&gateway.allocateSupply&&<StageMaterialSupply refreshVersion={supplyRefresh} taskId={taskId} load={gateway.loadSupply} allocate={gateway.allocateSupply} online={online} canAllocate={context.canSubmit} disabled={busy||loading||!!context.onHold||!!context.orderComplete} onChanged={()=>void load()}
     renderSections={view=><WorkerOrderMaterials {...view} context={context} pending={pending}/>}/>}
    <WorkerShippedOutputs rows={plan.rows}/>
@@ -156,6 +164,8 @@ export default function WorkerTaskWork({ taskId, orderCode, gateway, online, can
    {!!plan.final.length&&(context.canComplete?<Button block type="primary" size="large" disabled={disabled} onClick={()=>setCompleting(true)}>ثبت محصول خروجی و تکمیل تولید</Button>:<Alert type="info" message="پس از آماده‌شدن خروجی، مسئول دارای مجوز تکمیل تولید باید محصول را در انبار ثبت کند."/>)}
    {!plan.rows.length&&!plan.final.length&&<Alert type="warning" message="مسیر خروجی برای این مرحله تعریف نشده است؛ مسئول تولید باید شناسنامهٔ سفارش را بررسی کند."/>}
    </section>
+   <Button block size="large" disabled={busy||loading||!online||uncertain}
+    onClick={()=>setSupplemental(true)}>اضافه‌تولید و محصول جانبی</Button>
    <TaskMaterialCases key={taskId} taskId={taskId} online={online}/>
   </>}</Spin>
   {completing&&context&&<Suspense fallback={<Spin/>}><CompleteProductionVariant orderId={context.orderId} onClose={()=>setCompleting(false)} onCompleted={()=>{setSuccess('محصول خروجی ثبت شد و سفارش تکمیل شد.');void load();}}/></Suspense>}

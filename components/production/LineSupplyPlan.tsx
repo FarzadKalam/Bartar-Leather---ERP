@@ -142,6 +142,8 @@ export function SupplyExplanation({plan,title=false}:{plan:LinePlan;title?:boole
       <ReservationDetails stock={stock}/>
       {plan.rows.map((item,i)=><div key={item.task_id||i}>
         <p>{item.order_name} <bdi dir="ltr">{item.order_code}</bdi> {item.stage} · مصرف ثبت‌شده {fmt(item.consumed)} · ماندهٔ نیاز {fmt(item.remaining)}</p>
+        {!!item.supplemental_consumed && <p>مصرف اضافه‌تولید و محصول جانبی {fmt(item.supplemental_consumed)} {item.unit}</p>}
+        {!!item.supplemental_pending && <p>مازاد در انتظار تأیید مدیر {fmt(item.supplemental_pending)} {item.unit}</p>}
         <p>موجودی این کار {fmt(item.own_stock)} · مازاد این کار {fmt(item.own_free)} · آزاد از سایر کارهای همین قفسه {fmt(item.reusable_stock)}</p>
         {(item.in_transit>0||item.drafted>0)&&<p>کل در راه {fmt(item.in_transit)} · پیش‌نویس {fmt(item.drafted)}</p>}
       </div>)}

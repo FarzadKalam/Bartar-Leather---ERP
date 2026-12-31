@@ -12,7 +12,7 @@ export function WorkerOrderMaterials({ context, pending, items, refreshButton, a
     r.destination_task_id === context.task.id && !r.returned_at && ['received', 'partial'].includes(r.status) && r.lines.some(line => line.received > 0));
   const reviews = items.filter(item => item.legacy_review);
   const gaps = items.filter(item => !item.legacy_review && item.remaining > item.own_stock);
-  const stock = items.filter(item => item.own_stock > 0 || item.consumed > 0);
+  const stock = items.filter(item => item.own_stock > 0 || item.consumed > 0 || !!item.supplemental_consumed || !!item.supplemental_pending);
   return <>
     {reviews.map(item => <article key={item.product_id}>
       <h3>{item.name}</h3>
@@ -24,7 +24,9 @@ export function WorkerOrderMaterials({ context, pending, items, refreshButton, a
       {stock.map(item => <article key={item.product_id}>
         <h3>{item.name}</h3>
         <strong>موجودی این سفارش در مرحله: {workerNumber(item.own_stock)} {item.unit}</strong>
-        <p>مصرف ثبت‌شده {workerNumber(item.consumed)} {item.unit}</p>
+        <p>مصرف سفارش {workerNumber(item.consumed)} {item.unit}</p>
+        {!!item.supplemental_consumed && <p>مصرف اضافه‌تولید و محصول جانبی {workerNumber(item.supplemental_consumed)} {item.unit}</p>}
+        {!!item.supplemental_pending && <p>مازاد در انتظار تأیید مدیر {workerNumber(item.supplemental_pending)} {item.unit}</p>}
         {!item.legacy_review&&<p>ماندهٔ قابل تخصیص به سفارش بعدی {workerNumber(item.own_free)} {item.unit}</p>}
         {!item.legacy_review&&item.stock&&item.remaining<=item.own_stock&&<ItemSupplyExplanation item={item}/>}
       </article>)}

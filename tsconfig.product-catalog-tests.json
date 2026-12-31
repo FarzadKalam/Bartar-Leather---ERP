@@ -21,6 +21,7 @@
                         },
     "include":  [
                     "tests/stationMovementReport.test.ts",
+                    "tests/supplementalProduction.test.ts",
                     "tests/lineSupplyPlan.test.ts",
                     "tests/productionStageDisplay.test.ts",
                     "tests/productionReceiptModel.test.ts",
